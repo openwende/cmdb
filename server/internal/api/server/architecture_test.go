@@ -154,6 +154,11 @@ func TestArchitectureMCPAndRBACGuards(t *testing.T) {
 		}
 	})
 
+	t.Run("REST middleware and MCP share the exact same ScopeResolver seam", func(t *testing.T) {
+		require.NotNil(t, srv.deps.scopeResolver)
+		require.Equal(t, srv.deps.scopeResolver, srv.deps.authMiddleware.ScopeResolver())
+	})
+
 	t.Run("Retired A-set /api/v1/models is never mounted", func(t *testing.T) {
 		for _, route := range srv.router.Routes() {
 			require.False(t, route.Path == "/api/v1/models" || strings.HasPrefix(route.Path, "/api/v1/models/"),

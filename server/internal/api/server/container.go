@@ -32,14 +32,18 @@ type Options struct {
 	// MainlineService allows callers (such as cmd/business-server after startup
 	// seeding) to share an already-constructed mainline.Service instance.
 	MainlineService mainline.Service
+	// ScopeResolver overrides how user business access scopes are resolved for
+	// both REST and /mcp. When nil, defaults to local auth_user_businesses lookup.
+	ScopeResolver authn.ScopeResolver
 }
 
 // container is the single composition root for HTTP server dependencies.
 // Every shared manager, service, and handler is constructed once here so all
-// route groups observe identical wiring (e.g. JWT verification, host_membership
-// audit channel, topology initializer).
+// route groups observe identical wiring (e.g. JWT verification, ScopeResolver,
+// host_membership audit channel, topology initializer).
 type container struct {
 	jwtManager     *authn.JWTManager
+	scopeResolver  authn.ScopeResolver
 	authMiddleware *authn.Middleware
 
 	mainlineService       mainline.Service
@@ -67,10 +71,14 @@ type container struct {
 }
 
 func newContainer(cfg *config.Config, db *gorm.DB, opts Options) *container {
-	// Auth (single JWTManager shared by HTTP auth middleware, /auth, and /mcp)
+	// Auth (single JWTManager + ScopeResolver shared by HTTP auth middleware, /auth, and /mcp)
 	jwtManager := authn.NewJWTManager(cfg.Auth.JWT)
-	authMiddleware := authn.NewMiddleware(jwtManager)
 	authRepo := storage.NewAuthRepository(db)
+	scopeResolver := opts.ScopeResolver
+	if scopeResolver == nil {
+		scopeResolver = authn.NewLookupScopeResolver(authRepo.ListBusinessIDsByUserID)
+	}
+	authMiddleware := authn.NewMiddlewareWithScope(jwtManager, scopeResolver)
 	authService := authcore.NewService(authRepo, jwtManager)
 	authHandler := handlers.NewAuthHandler(authService, jwtManager)
 
@@ -90,6 +98,7 @@ func newContainer(cfg *config.Config, db *gorm.DB, opts Options) *container {
 	businessService := business.NewService(db, businessRepo, businessSetRepo, personnelRepo)
 	businessService.SetTopologyInitializer(topologyService.InitializeBusinessTopology)
 	businessHandler := handlers.NewBusinessHandler(businessService)
+	businessHandler.SetBusinessGrantFunc(authRepo.GrantUserBusiness)
 
 	// Host & cloud area domain
 	hostRepo := storage.NewHostRepository(db)
@@ -123,6 +132,7 @@ func newContainer(cfg *config.Config, db *gorm.DB, opts Options) *container {
 
 	return &container{
 		jwtManager:                 jwtManager,
+		scopeResolver:              scopeResolver,
 		authMiddleware:             authMiddleware,
 		mainlineService:            mainlineService,
 		hostMembershipService:      hostMembershipService,

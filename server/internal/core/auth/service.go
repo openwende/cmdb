@@ -58,6 +58,10 @@ func (s *service) Login(ctx context.Context, req *types.AuthLoginRequest) (*type
 	if err != nil {
 		return nil, err
 	}
+	businessIDs, err := s.effectiveBusinessIDs(ctx, user.ID, roles)
+	if err != nil {
+		return nil, err
+	}
 
 	token, err := s.jwtManager.IssueToken(user.ID, user.Username, roles)
 	if err != nil {
@@ -70,7 +74,7 @@ func (s *service) Login(ctx context.Context, req *types.AuthLoginRequest) (*type
 		AccessToken: token,
 		TokenType:   "Bearer",
 		ExpiresIn:   s.jwtManager.ExpiresInSeconds(),
-		User:        toAuthUserProfile(user, roles),
+		User:        toAuthUserProfile(user, roles, businessIDs),
 	}, nil
 }
 
@@ -88,7 +92,11 @@ func (s *service) Me(ctx context.Context, userID string) (*types.AuthUserProfile
 	if err != nil {
 		return nil, err
 	}
-	profile := toAuthUserProfile(user, roles)
+	businessIDs, err := s.effectiveBusinessIDs(ctx, parsedID, roles)
+	if err != nil {
+		return nil, err
+	}
+	profile := toAuthUserProfile(user, roles, businessIDs)
 	return &profile, nil
 }
 
@@ -104,7 +112,11 @@ func (s *service) ListUsers(ctx context.Context) (*types.AuthListUsersResponse, 
 		if roleErr != nil {
 			return nil, roleErr
 		}
-		items = append(items, toManagedUser(&user, role))
+		businessIDs, bizErr := s.effectiveBusinessIDs(ctx, user.ID, []string{role})
+		if bizErr != nil {
+			return nil, bizErr
+		}
+		items = append(items, toManagedUser(&user, role, businessIDs))
 	}
 
 	return &types.AuthListUsersResponse{
@@ -178,7 +190,18 @@ func (s *service) CreateUser(ctx context.Context, req *types.AuthCreateUserReque
 		return nil, err
 	}
 
-	managedUser := toManagedUser(user, role)
+	assignedBusinessIDs := []uint64{}
+	if role != types.AuthRoleAdmin && len(req.BusinessIDs) > 0 {
+		if err := s.repo.SetUserBusinesses(ctx, user.ID, req.BusinessIDs); err != nil {
+			return nil, err
+		}
+		assignedBusinessIDs, err = s.repo.ListBusinessIDsByUserID(ctx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	managedUser := toManagedUser(user, role, assignedBusinessIDs)
 	return &managedUser, nil
 }
 
@@ -215,12 +238,26 @@ func (s *service) UpdateUser(ctx context.Context, actorUserID string, userID str
 		return nil, err
 	}
 
+	if role == types.AuthRoleAdmin {
+		if err := s.repo.SetUserBusinesses(ctx, parsedUserID, nil); err != nil {
+			return nil, err
+		}
+	} else if req.BusinessIDs != nil {
+		if err := s.repo.SetUserBusinesses(ctx, parsedUserID, req.BusinessIDs); err != nil {
+			return nil, err
+		}
+	}
+
 	user, err := s.repo.GetUserByID(ctx, parsedUserID)
 	if err != nil {
 		return nil, err
 	}
+	businessIDs, err := s.effectiveBusinessIDs(ctx, parsedUserID, []string{role})
+	if err != nil {
+		return nil, err
+	}
 
-	managedUser := toManagedUser(user, role)
+	managedUser := toManagedUser(user, role, businessIDs)
 	return &managedUser, nil
 }
 
@@ -238,23 +275,46 @@ func (s *service) ResetPassword(ctx context.Context, userID string, req *types.A
 	return s.repo.UpdatePasswordHash(ctx, parsedUserID, string(passwordHash), nowUTC())
 }
 
-func toAuthUserProfile(user *types.AuthUser, roles []string) types.AuthUserProfile {
+func (s *service) effectiveBusinessIDs(ctx context.Context, userID uuid.UUID, roles []string) ([]uint64, error) {
+	for _, r := range roles {
+		if r == types.AuthRoleAdmin {
+			return []uint64{}, nil
+		}
+	}
+	ids, err := s.repo.ListBusinessIDsByUserID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if ids == nil {
+		return []uint64{}, nil
+	}
+	return ids, nil
+}
+
+func toAuthUserProfile(user *types.AuthUser, roles []string, businessIDs []uint64) types.AuthUserProfile {
 	displayName := user.Username
 	if user.DisplayName != nil && *user.DisplayName != "" {
 		displayName = *user.DisplayName
+	}
+	if businessIDs == nil {
+		businessIDs = []uint64{}
 	}
 	return types.AuthUserProfile{
 		ID:          user.ID,
 		Username:    user.Username,
 		DisplayName: displayName,
 		Roles:       roles,
+		BusinessIDs: businessIDs,
 	}
 }
 
-func toManagedUser(user *types.AuthUser, role string) types.AuthManagedUser {
+func toManagedUser(user *types.AuthUser, role string, businessIDs []uint64) types.AuthManagedUser {
 	displayName := user.Username
 	if user.DisplayName != nil && *user.DisplayName != "" {
 		displayName = *user.DisplayName
+	}
+	if businessIDs == nil {
+		businessIDs = []uint64{}
 	}
 	return types.AuthManagedUser{
 		ID:          user.ID,
@@ -262,6 +322,7 @@ func toManagedUser(user *types.AuthUser, role string) types.AuthManagedUser {
 		DisplayName: displayName,
 		Status:      user.Status,
 		Role:        role,
+		BusinessIDs: businessIDs,
 		CreatedAt:   user.CreatedAt,
 		UpdatedAt:   user.UpdatedAt,
 		LastLoginAt: user.LastLoginAt,

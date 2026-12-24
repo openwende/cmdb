@@ -5,6 +5,7 @@ export interface AuthUserProfile {
   username: string;
   display_name: string;
   roles: string[];
+  business_ids?: number[];
 }
 
 export interface AuthManagedUser {
@@ -13,6 +14,7 @@ export interface AuthManagedUser {
   display_name: string;
   status: string;
   role: string;
+  business_ids?: number[];
   created_at: string;
   updated_at: string;
   last_login_at?: string | null;
@@ -46,12 +48,14 @@ export interface CreateAuthUserPayload {
   display_name: string;
   password: string;
   role: string;
+  business_ids?: number[];
 }
 
 export interface UpdateAuthUserPayload {
   display_name: string;
   status: string;
   role: string;
+  business_ids?: number[];
 }
 
 export const login = async (payload: {

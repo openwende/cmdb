@@ -209,7 +209,7 @@
     "userManagement": {
       "entry": "用户管理",
       "title": "用户管理",
-      "subtitle": "维护站内账号、角色和启停状态。当前版本保持固定角色模型：admin / editor / viewer。",
+      "subtitle": "维护站内账号、角色（admin / editor / viewer）和授权业务范围。REST 与 AI 助手（MCP）共用同一业务隔离范围。",
       "actions": {
         "create": "新增用户",
         "edit": "编辑用户",
@@ -220,12 +220,14 @@
         "displayName": "显示名称",
         "password": "密码",
         "role": "角色",
-        "status": "状态"
+        "status": "状态",
+        "businessScope": "授权业务"
       },
       "columns": {
         "username": "用户名",
         "displayName": "显示名称",
         "role": "角色",
+        "businessScope": "授权业务",
         "status": "状态",
         "lastLoginAt": "最后登录时间",
         "updatedAt": "更新时间",
@@ -234,7 +236,14 @@
       "placeholders": {
         "username": "请输入用户名",
         "displayName": "请输入显示名称",
-        "password": "请输入新密码"
+        "password": "请输入新密码",
+        "businessScope": "选择该用户可访问的业务（留空表示暂无业务权限）"
+      },
+      "scope": {
+        "allBusinesses": "全部业务",
+        "unassigned": "未分配",
+        "adminHint": "管理员默认拥有全部业务与资源池的读写权限，无需单独分配业务。",
+        "help": "非管理员仅可查看/操作已授权业务的拓扑、主机、实例与审计；已分配业务的编辑者可查看资源池并向其授权业务分配/回收主机。"
       },
       "roles": {
         "admin": "管理员",

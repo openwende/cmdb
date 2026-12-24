@@ -143,8 +143,8 @@ func (s *Server) setupRoutes(db *storage.Database) {
 
 	// MCP（Agent 工具）
 	// 挂在 /api 之外：ProtectAPI 要求 POST 必须是写角色，而 MCP 的只读调用也走 POST；
-	// /mcp 自带 Bearer JWT 校验，任何已登录角色都可调用只读工具。
-	s.router.Any("/mcp", gin.WrapH(mcpserver.NewHandler(db.DB(), s.deps.jwtManager)))
+	// /mcp 复用同一 JWTManager 与 ScopeResolver，只读工具与 REST 保持同一业务权限口径（ADR-5）。
+	s.router.Any("/mcp", gin.WrapH(mcpserver.NewHandler(db.DB(), s.deps.jwtManager, s.deps.scopeResolver)))
 }
 
 func (s *Server) Run() error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -12,8 +13,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/core/mainline"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 )
 
 // ModelSchemaService 管理动态模型与其属性的 schema（分组 + 模型 CRUD + 属性 CRUD）。
@@ -234,6 +237,23 @@ func (s *service) UpsertInstanceWithMainline(
 	mainlineParentRefID *string,
 	auditCtx *AuditContext,
 ) (uint64, error) {
+	scope := auth.EffectiveScope(ctx)
+
+	// 0. 解析并校验目标业务写权限（ADR-5）：带 business_id 的实例仅允许写入已授权业务
+	dataBizID := parseBusinessID(data["business_id"])
+	var effectiveBizID uint64
+	if businessID != nil && *businessID != 0 {
+		if dataBizID != 0 && dataBizID != *businessID {
+			return 0, fmt.Errorf("business_id mismatch between request (%d) and data (%d)", *businessID, dataBizID)
+		}
+		effectiveBizID = *businessID
+	} else if dataBizID != 0 {
+		effectiveBizID = dataBizID
+	}
+	if effectiveBizID != 0 && !scope.CanWriteBusiness(effectiveBizID) {
+		return 0, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business")
+	}
+
 	// 1. 检查模型是否存在
 	model, err := s.modelCache.Get(modelUID)
 	if err != nil {
@@ -250,6 +270,18 @@ func (s *service) UpsertInstanceWithMainline(
 	if model.IsMainline && model.MainlineParentUID != nil && strings.TrimSpace(*model.MainlineParentUID) != "" {
 		if mainlineParentRefID == nil || strings.TrimSpace(*mainlineParentRefID) == "" {
 			return 0, fmt.Errorf("mainline_parent_ref_id is required for model %q", model.UID)
+		}
+		if effectiveBizID == 0 {
+			if parent, parentErr := mainline.NewService(s.db).GetNodeByRef(
+				ctx,
+				types.TopologyNodeType(strings.TrimSpace(*model.MainlineParentUID)),
+				strings.TrimSpace(*mainlineParentRefID),
+			); parentErr == nil && parent != nil && parent.BusinessID != 0 {
+				effectiveBizID = parent.BusinessID
+				if !scope.CanWriteBusiness(effectiveBizID) {
+					return 0, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business")
+				}
+			}
 		}
 	}
 	if !model.IsMainline && mainlineParentRefID != nil && strings.TrimSpace(*mainlineParentRefID) != "" {
@@ -271,6 +303,11 @@ func (s *service) UpsertInstanceWithMainline(
 
 	// 4. 分流数据：config（主表） vs state（侧车表）
 	configData, stateData := SplitDataByCategory(validatedData, attributes)
+	if effectiveBizID != 0 {
+		if _, exists := configData["business_id"]; !exists {
+			configData["business_id"] = effectiveBizID
+		}
+	}
 
 	violations, err := s.ValidateUnique(ctx, modelUID, resourceID, configData)
 	if err != nil {
@@ -302,6 +339,17 @@ func (s *service) UpsertInstanceWithMainline(
 			if existingResource.ModelUID != modelUID {
 				return fmt.Errorf("resource %d does not belong to model %s", *resourceID, modelUID)
 			}
+			existingBizID, bizErr := s.resolveResourceBusinessID(ctx, tx, &existingResource)
+			if bizErr != nil {
+				return bizErr
+			}
+			if existingBizID != 0 && !scope.CanWriteBusiness(existingBizID) {
+				return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business resource")
+			}
+			if effectiveBizID == 0 && existingBizID != 0 {
+				configData["business_id"] = existingBizID
+				resource.Configs = marshalJSON(configData)
+			}
 			resource.ID = existingResource.ID
 			if auditCtx != nil {
 				if err := s.recordHistory(tx, existingResource.ID, modelUID, "update", resource.Name, existingResource.Configs, resource.Configs, auditCtx); err != nil {
@@ -330,7 +378,12 @@ func (s *service) UpsertInstanceWithMainline(
 
 		// 5.2 主线模型实例同步 mainline_instances（同一事务）
 		if model.IsMainline {
-			if _, err := mainline.NewService(tx).SyncResourceInstance(ctx, model, resource, businessID, mainlineParentRefID); err != nil {
+			syncBizID := businessID
+			if syncBizID == nil && effectiveBizID != 0 {
+				v := effectiveBizID
+				syncBizID = &v
+			}
+			if _, err := mainline.NewService(tx).SyncResourceInstance(ctx, model, resource, syncBizID, mainlineParentRefID); err != nil {
 				return err
 			}
 		}
@@ -474,9 +527,19 @@ func (s *service) resolveBizName(tx *gorm.DB, configs datatypes.JSON) string {
 	return name
 }
 
-// parseBusinessID 兼容 JSONB 中 business_id 的多种类型（数字 / 字符串）。
+// parseBusinessID 兼容 JSONB 与 Go 值中 business_id 的多种类型（数字 / 字符串）。
 func parseBusinessID(v interface{}) uint64 {
 	switch bv := v.(type) {
+	case uint64:
+		return bv
+	case int:
+		if bv > 0 {
+			return uint64(bv)
+		}
+	case int64:
+		if bv > 0 {
+			return uint64(bv)
+		}
 	case float64:
 		if bv > 0 {
 			return uint64(bv)
@@ -494,14 +557,96 @@ func parseBusinessID(v interface{}) uint64 {
 	return 0
 }
 
+func businessIDFromConfigs(configs datatypes.JSON) uint64 {
+	if len(configs) == 0 {
+		return 0
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(configs, &m); err != nil {
+		return 0
+	}
+	return parseBusinessID(m["business_id"])
+}
+
+func (s *service) resolveResourceBusinessID(ctx context.Context, db *gorm.DB, res *types.Resource) (uint64, error) {
+	if res == nil {
+		return 0, nil
+	}
+	if bizID := businessIDFromConfigs(res.Configs); bizID != 0 {
+		return bizID, nil
+	}
+	if db == nil || !db.Migrator().HasTable("mainline_instances") {
+		return 0, nil
+	}
+	var bizID uint64
+	if err := db.WithContext(ctx).
+		Table("mainline_instances").
+		Select("business_id").
+		Where("model_name = ? AND ref_id = ? AND deleted_at IS NULL", res.ModelUID, strconv.FormatUint(res.ID, 10)).
+		Limit(1).
+		Scan(&bizID).Error; err != nil {
+		return 0, err
+	}
+	return bizID, nil
+}
+
+func (s *service) resolveResourceBusinessIDs(ctx context.Context, resources []types.Resource) (map[uint64]uint64, error) {
+	result := make(map[uint64]uint64, len(resources))
+	var unresolvedRefs []string
+	refToID := make(map[string][]uint64)
+	for i := range resources {
+		r := &resources[i]
+		if bizID := businessIDFromConfigs(r.Configs); bizID != 0 {
+			result[r.ID] = bizID
+			continue
+		}
+		ref := strconv.FormatUint(r.ID, 10)
+		unresolvedRefs = append(unresolvedRefs, ref)
+		refToID[r.ModelUID+":"+ref] = append(refToID[r.ModelUID+":"+ref], r.ID)
+	}
+	if len(unresolvedRefs) == 0 || !s.db.Migrator().HasTable("mainline_instances") {
+		return result, nil
+	}
+	var rows []struct {
+		ModelName  string
+		RefID      string
+		BusinessID uint64
+	}
+	if err := s.db.WithContext(ctx).
+		Table("mainline_instances").
+		Select("model_name, ref_id, business_id").
+		Where("ref_id IN ? AND deleted_at IS NULL", unresolvedRefs).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.BusinessID == 0 {
+			continue
+		}
+		for _, id := range refToID[row.ModelName+":"+row.RefID] {
+			result[id] = row.BusinessID
+		}
+	}
+	return result, nil
+}
+
 // GetInstance 获取资源实例（含状态数据）
 func (s *service) GetInstance(ctx context.Context, resourceID uint64) (*types.Resource, error) {
 	var resource types.Resource
-	if err := s.db.Preload("State").First(&resource, resourceID).Error; err != nil {
+	if err := s.db.WithContext(ctx).Preload("State").First(&resource, resourceID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, NewResourceNotFoundError(resourceID)
 		}
 		return nil, err
+	}
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		bizID, err := s.resolveResourceBusinessID(ctx, s.db, &resource)
+		if err != nil {
+			return nil, err
+		}
+		if bizID != 0 && !scope.CanReadBusiness(bizID) {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to business resource")
+		}
 	}
 
 	return &resource, nil
@@ -509,7 +654,16 @@ func (s *service) GetInstance(ctx context.Context, resourceID uint64) (*types.Re
 
 // ListInstances 查询资源实例列表
 func (s *service) ListInstances(ctx context.Context, modelUID string, filters map[string]interface{}, page, pageSize int) ([]types.Resource, int64, error) {
-	query := s.db.Model(&types.Resource{}).Where("model_uid = ?", modelUID)
+	scope := auth.EffectiveScope(ctx)
+	if !scope.IsUnrestricted() {
+		if rawBiz, ok := filters["business_id"]; ok {
+			if bizID := parseBusinessID(rawBiz); bizID != 0 && !scope.CanReadBusiness(bizID) {
+				return nil, 0, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to business")
+			}
+		}
+	}
+
+	query := s.db.WithContext(ctx).Model(&types.Resource{}).Where("model_uid = ?", modelUID)
 
 	// 应用过滤条件（JSONB 查询）
 	for key, value := range filters {
@@ -520,30 +674,68 @@ func (s *service) ListInstances(ctx context.Context, modelUID string, filters ma
 		query = query.Where(fmt.Sprintf("configs->>'%s' = ?", key), fmt.Sprint(value))
 	}
 
-	// 统计总数
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
+	if scope.IsUnrestricted() {
+		// 统计总数
+		var total int64
+		if err := query.Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
+
+		// 分页查询
+		var resources []types.Resource
+		offset := (page - 1) * pageSize
+		if err := query.Offset(offset).Limit(pageSize).Order("id DESC").Find(&resources).Error; err != nil {
+			return nil, 0, err
+		}
+
+		return resources, total, nil
 	}
 
-	// 分页查询
-	var resources []types.Resource
+	// 非管理员受业务权限范围约束：过滤掉未授权业务的资源实例（保留无 business_id 的全局模型实例）。
+	var all []types.Resource
+	if err := query.Order("id DESC").Find(&all).Error; err != nil {
+		return nil, 0, err
+	}
+	bizMap, err := s.resolveResourceBusinessIDs(ctx, all)
+	if err != nil {
+		return nil, 0, err
+	}
+	filtered := make([]types.Resource, 0, len(all))
+	for _, r := range all {
+		bizID := bizMap[r.ID]
+		if bizID == 0 || scope.CanReadBusiness(bizID) {
+			filtered = append(filtered, r)
+		}
+	}
+	total := int64(len(filtered))
 	offset := (page - 1) * pageSize
-	if err := query.Offset(offset).Limit(pageSize).Order("id DESC").Find(&resources).Error; err != nil {
-		return nil, 0, err
+	if offset >= len(filtered) {
+		return []types.Resource{}, total, nil
 	}
-
-	return resources, total, nil
+	end := offset + pageSize
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	return filtered[offset:end], total, nil
 }
 
 // DeleteInstance 删除资源实例（软删除）
 func (s *service) DeleteInstance(ctx context.Context, resourceID uint64, auditCtx *AuditContext) error {
 	var resource types.Resource
-	if err := s.db.First(&resource, resourceID).Error; err != nil {
+	if err := s.db.WithContext(ctx).First(&resource, resourceID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return NewResourceNotFoundError(resourceID)
 		}
 		return err
+	}
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		bizID, err := s.resolveResourceBusinessID(ctx, s.db, &resource)
+		if err != nil {
+			return err
+		}
+		if bizID != 0 && !scope.CanWriteBusiness(bizID) {
+			return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business resource")
+		}
 	}
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
@@ -563,11 +755,23 @@ func (s *service) DeleteInstance(ctx context.Context, resourceID uint64, auditCt
 func (s *service) CreateRelation(ctx context.Context, sourceID, targetID uint64, associationUID string) error {
 	// 1. 查询源和目标资源
 	var source, target types.Resource
-	if err := s.db.First(&source, sourceID).Error; err != nil {
+	if err := s.db.WithContext(ctx).First(&source, sourceID).Error; err != nil {
 		return NewResourceNotFoundError(sourceID)
 	}
-	if err := s.db.First(&target, targetID).Error; err != nil {
+	if err := s.db.WithContext(ctx).First(&target, targetID).Error; err != nil {
 		return NewResourceNotFoundError(targetID)
+	}
+
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		for _, res := range []*types.Resource{&source, &target} {
+			bizID, err := s.resolveResourceBusinessID(ctx, s.db, res)
+			if err != nil {
+				return err
+			}
+			if bizID != 0 && !scope.CanWriteBusiness(bizID) {
+				return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business resource")
+			}
+		}
 	}
 
 	// 2. 检查是否允许这种关联

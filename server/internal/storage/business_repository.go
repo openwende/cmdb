@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/types"
 	"github.com/openwende/cmdb/server/pkg/apperrors"
 	"gorm.io/gorm"
@@ -132,6 +133,15 @@ func (r *businessRepository) ListBusinesses(ctx context.Context, tenantID string
 	var businesses []types.Business
 	tx := r.db.WithContext(ctx).Table("businesses").
 		Where("tenant_id = ? AND deleted_at IS NULL", tenantID)
+
+	scope := auth.EffectiveScope(ctx)
+	if !scope.IsUnrestricted() {
+		allowed := scope.AllowedBusinessIDs()
+		if len(allowed) == 0 {
+			return []types.Business{}, 0, nil
+		}
+		tx = tx.Where("id IN ?", allowed)
+	}
 
 	var total int64
 	if err := tx.Count(&total).Error; err != nil {

@@ -24,7 +24,8 @@
 }
 
 .user-admin__subtitle,
-.user-admin__password-hint {
+.user-admin__password-hint,
+.user-admin__scope-hint {
   margin-top: var(--space-xs);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);

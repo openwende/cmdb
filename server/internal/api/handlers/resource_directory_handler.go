@@ -10,6 +10,7 @@ import (
 
 	"github.com/openwende/cmdb/server/internal/core/resource_directory"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 )
 
 // bindHostRequestError 把请求体绑定错误转成对前端友好的结构化错误。
@@ -41,6 +42,9 @@ func NewResourceDirectoryHandler(service resource_directory.Service) *ResourceDi
 // CreateDirectory 创建资源目录
 // POST /api/v1/resource-pool/directories
 func (h *ResourceDirectoryHandler) CreateDirectory(c *gin.Context) {
+	if !requirePoolAccess(c) {
+		return
+	}
 	var req types.CreateResourceDirectoryRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -61,6 +65,9 @@ func (h *ResourceDirectoryHandler) CreateDirectory(c *gin.Context) {
 // GetDirectory 获取资源目录
 // GET /api/v1/resource-pool/directories/:id
 func (h *ResourceDirectoryHandler) GetDirectory(c *gin.Context) {
+	if !requirePoolAccess(c) {
+		return
+	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的ID"})
@@ -79,6 +86,10 @@ func (h *ResourceDirectoryHandler) GetDirectory(c *gin.Context) {
 // ListDirectories 获取资源目录列表
 // GET /api/v1/resource-pool/directories?parent_id=xxx
 func (h *ResourceDirectoryHandler) ListDirectories(c *gin.Context) {
+	if !requestScope(c).CanAccessPool() {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "data": []types.ResourceDirectory{}})
+		return
+	}
 	var parentID *uint64
 	if pidStr := c.Query("parent_id"); pidStr != "" {
 		if pid, err := strconv.ParseUint(pidStr, 10, 64); err == nil {
@@ -98,6 +109,10 @@ func (h *ResourceDirectoryHandler) ListDirectories(c *gin.Context) {
 // GetDirectoryTree 获取目录树
 // GET /api/v1/resource-pool/directories/tree
 func (h *ResourceDirectoryHandler) GetDirectoryTree(c *gin.Context) {
+	if !requestScope(c).CanAccessPool() {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "data": []types.ResourceDirectoryTree{}})
+		return
+	}
 	tree, err := h.service.GetDirectoryTree(c.Request.Context())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -110,6 +125,9 @@ func (h *ResourceDirectoryHandler) GetDirectoryTree(c *gin.Context) {
 // UpdateDirectory 更新资源目录
 // PUT /api/v1/resource-pool/directories/:id
 func (h *ResourceDirectoryHandler) UpdateDirectory(c *gin.Context) {
+	if !requirePoolAccess(c) {
+		return
+	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的ID"})
@@ -136,6 +154,9 @@ func (h *ResourceDirectoryHandler) UpdateDirectory(c *gin.Context) {
 // DeleteDirectory 删除资源目录
 // DELETE /api/v1/resource-pool/directories/:id
 func (h *ResourceDirectoryHandler) DeleteDirectory(c *gin.Context) {
+	if !requirePoolAccess(c) {
+		return
+	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的ID"})
@@ -153,6 +174,9 @@ func (h *ResourceDirectoryHandler) DeleteDirectory(c *gin.Context) {
 // MoveDirectory 移动目录
 // POST /api/v1/resource-pool/directories/:id/move
 func (h *ResourceDirectoryHandler) MoveDirectory(c *gin.Context) {
+	if !requirePoolAccess(c) {
+		return
+	}
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的ID"})
@@ -178,6 +202,9 @@ func (h *ResourceDirectoryHandler) MoveDirectory(c *gin.Context) {
 // ImportHostsToPool 导入主机到资源池
 // POST /api/v1/resource-pool/hosts/import
 func (h *ResourceDirectoryHandler) ImportHostsToPool(c *gin.Context) {
+	if !requirePoolAccess(c) {
+		return
+	}
 	var req types.ImportHostsToPoolRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(bindHostRequestError(err))
@@ -198,6 +225,9 @@ func (h *ResourceDirectoryHandler) ImportHostsToPool(c *gin.Context) {
 // MoveHostsInPool 在资源池内移动主机
 // POST /api/v1/resource-pool/hosts/move
 func (h *ResourceDirectoryHandler) MoveHostsInPool(c *gin.Context) {
+	if !requirePoolAccess(c) {
+		return
+	}
 	var req types.MoveHostsInPoolRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(bindHostRequestError(err))
@@ -224,6 +254,10 @@ func (h *ResourceDirectoryHandler) AllocateHosts(c *gin.Context) {
 
 	result, err := h.service.AllocateHosts(c.Request.Context(), &req)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -244,6 +278,10 @@ func (h *ResourceDirectoryHandler) ReclaimHosts(c *gin.Context) {
 
 	result, err := h.service.ReclaimHosts(c.Request.Context(), &req, reclaimedBy)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -262,6 +300,10 @@ func (h *ResourceDirectoryHandler) GetHostLifecycle(c *gin.Context) {
 
 	result, err := h.service.GetHostLifecycle(c.Request.Context(), hostID)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -290,6 +332,21 @@ func (h *ResourceDirectoryHandler) ListPoolHosts(c *gin.Context) {
 		pageSize = 20
 	}
 
+	if !requestScope(c).CanAccessPool() {
+		c.JSON(http.StatusOK, gin.H{
+			"code": 0,
+			"data": gin.H{
+				"items": []types.Host{},
+				"pagination": gin.H{
+					"page":      page,
+					"page_size": pageSize,
+					"total":     0,
+				},
+			},
+		})
+		return
+	}
+
 	keyword := strings.TrimSpace(c.Query("keyword"))
 
 	hosts, total, err := h.service.ListPoolHosts(c.Request.Context(), directoryID, keyword, page, pageSize)
@@ -314,6 +371,9 @@ func (h *ResourceDirectoryHandler) ListPoolHosts(c *gin.Context) {
 // GetStatistics 获取资源池统计
 // GET /api/v1/resource-pool/statistics
 func (h *ResourceDirectoryHandler) GetStatistics(c *gin.Context) {
+	if !requirePoolAccess(c) {
+		return
+	}
 	stats, err := h.service.GetStatistics(c.Request.Context())
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

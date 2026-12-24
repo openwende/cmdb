@@ -89,6 +89,10 @@ func (f *fakeHostRepo) HostStatistics(context.Context) (*types.HostStatistics, e
 	return &types.HostStatistics{}, nil
 }
 
+func (f *fakeHostRepo) GetHostPlacements(context.Context, []uuid.UUID) (map[uuid.UUID][]types.HostPlacement, error) {
+	return map[uuid.UUID][]types.HostPlacement{}, nil
+}
+
 type fakeCloudAreaRepo struct {
 	defaultArea *types.CloudArea
 	// listAreas/listTotal 供 ListCloudAreas 返回（零值时保持 nil,0 的原行为）。

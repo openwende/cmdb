@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/google/uuid"
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"gorm.io/gorm"
@@ -40,12 +41,45 @@ func NewServer(db *gorm.DB) *mcp.Server {
 	return s
 }
 
-// NewHandler 返回挂在 /mcp 的 HTTP handler：Bearer JWT 认证 + 无状态 Streamable HTTP。
-func NewHandler(db *gorm.DB, jwt *authn.JWTManager) http.Handler {
+// NewHandler 返回挂在 /mcp 的 HTTP handler：Bearer JWT 认证 + 业务级 AccessScope 解析 + 无状态 Streamable HTTP。
+// resolver 必须与 REST 中间件复用同一实例，保证界面与 AI 助手可见范围一致（ADR-5）。
+func NewHandler(db *gorm.DB, jwt *authn.JWTManager, resolver authn.ScopeResolver) http.Handler {
 	server := NewServer(db)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	return mcpauth.RequireBearerToken(jwtVerifier(jwt), nil)(h)
+
+	scoped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokenInfo := mcpauth.TokenInfoFromContext(r.Context())
+		if tokenInfo == nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		userID, err := uuid.Parse(tokenInfo.UserID)
+		if err != nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		username, _ := tokenInfo.Extra["username"].(string)
+		user := &authn.CurrentUser{
+			UserID:   userID,
+			Username: username,
+			Roles:    tokenInfo.Scopes,
+		}
+		var scope authn.AccessScope
+		if resolver != nil {
+			scope, err = resolver.Resolve(r.Context(), user)
+			if err != nil {
+				http.Error(w, "failed to resolve access scope", http.StatusInternalServerError)
+				return
+			}
+		} else {
+			scope = authn.NewAccessScope(user, nil)
+		}
+		ctx := authn.WithAccessScope(authn.WithOperator(r.Context(), username), scope)
+		h.ServeHTTP(w, r.WithContext(ctx))
+	})
+
+	return mcpauth.RequireBearerToken(jwtVerifier(jwt), nil)(scoped)
 }
 
 // jwtVerifier 用站内 JWT 校验 MCP 请求：UserID=用户 ID，Scopes=角色，Extra.username=用户名。

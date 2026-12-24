@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/types"
 	"github.com/openwende/cmdb/server/pkg/apperrors"
 
@@ -116,6 +117,18 @@ func (r *businessSetRepository) ListBusinessSets(ctx context.Context, tenantID s
 
 	query := r.db.WithContext(ctx).Table("business_sets").
 		Where("tenant_id = ? AND deleted_at IS NULL", tenantID)
+
+	scope := auth.EffectiveScope(ctx)
+	if !scope.IsUnrestricted() {
+		allowed := scope.AllowedBusinessIDs()
+		if len(allowed) == 0 {
+			return []types.BusinessSet{}, 0, nil
+		}
+		query = query.Where(
+			"EXISTS (SELECT 1 FROM business_set_members bsm WHERE bsm.business_set_id = business_sets.id AND bsm.business_id IN ?)",
+			allowed,
+		)
+	}
 
 	// Get total count
 	if err := query.Count(&total).Error; err != nil {

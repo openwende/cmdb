@@ -81,7 +81,7 @@ func TestTools_CallRoundTrip(t *testing.T) {
 
 func TestHandler_RequiresBearerJWT(t *testing.T) {
 	jwt := authn.NewJWTManager(config.JWTConfig{Secret: "test-secret-please-change-1234567890", Issuer: "test", AccessTokenExpiry: time.Hour})
-	srv := httptest.NewServer(NewHandler(setupQueryDB(t), jwt))
+	srv := httptest.NewServer(NewHandler(setupQueryDB(t), jwt, nil))
 	defer srv.Close()
 
 	call := func(token string) *http.Response {

@@ -8,6 +8,7 @@ import (
 	"github.com/openwende/cmdb/server/internal/api/response"
 	"github.com/openwende/cmdb/server/internal/core/dynamic_model"
 	"github.com/openwende/cmdb/server/internal/core/instance"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 )
 
 type InstanceAggregateHandler struct {
@@ -38,6 +39,8 @@ func (h *InstanceAggregateHandler) GetInstance(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的实例标识"})
 		case isDynamicResourceNotFound(err):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		case apperrors.Is(err, apperrors.ErrForbidden):
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		default:
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		}

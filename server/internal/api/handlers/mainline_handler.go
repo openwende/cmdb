@@ -10,6 +10,7 @@ import (
 	"github.com/openwende/cmdb/server/internal/core/mainline"
 	"github.com/openwende/cmdb/server/internal/core/topology"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 )
 
 type MainlineHandler struct {
@@ -125,6 +126,10 @@ func (h *MainlineHandler) GetTree(c *gin.Context) {
 
 	tree, err := h.topologyService.GetTopologyTree(c.Request.Context(), &req)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -146,6 +151,9 @@ func (h *MainlineHandler) CreateNode(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if req.BusinessID != 0 && !requireWriteBusiness(c, req.BusinessID) {
+		return
+	}
 	node, err := h.mainlineService.CreateCustomNode(c.Request.Context(), &req)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -157,6 +165,12 @@ func (h *MainlineHandler) CreateNode(c *gin.Context) {
 func (h *MainlineHandler) UpdateNode(c *gin.Context) {
 	modelUID := strings.TrimSpace(c.Param("model_uid"))
 	refID := strings.TrimSpace(c.Param("ref_id"))
+	if scope := requestScope(c); !scope.IsUnrestricted() {
+		bizID, resolveErr := h.topologyService.ResolveNodeBusinessID(c.Request.Context(), modelUID, refID)
+		if resolveErr == nil && !requireWriteBusiness(c, bizID) {
+			return
+		}
+	}
 	var req types.UpdateMainlineNodeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -173,6 +187,12 @@ func (h *MainlineHandler) UpdateNode(c *gin.Context) {
 func (h *MainlineHandler) DeleteNode(c *gin.Context) {
 	modelUID := strings.TrimSpace(c.Param("model_uid"))
 	refID := strings.TrimSpace(c.Param("ref_id"))
+	if scope := requestScope(c); !scope.IsUnrestricted() {
+		bizID, resolveErr := h.topologyService.ResolveNodeBusinessID(c.Request.Context(), modelUID, refID)
+		if resolveErr == nil && !requireWriteBusiness(c, bizID) {
+			return
+		}
+	}
 	if err := h.mainlineService.DeleteCustomNode(c.Request.Context(), modelUID, refID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -183,6 +203,12 @@ func (h *MainlineHandler) DeleteNode(c *gin.Context) {
 func (h *MainlineHandler) MoveNode(c *gin.Context) {
 	modelUID := strings.TrimSpace(c.Param("model_uid"))
 	refID := strings.TrimSpace(c.Param("ref_id"))
+	if scope := requestScope(c); !scope.IsUnrestricted() {
+		bizID, resolveErr := h.topologyService.ResolveNodeBusinessID(c.Request.Context(), modelUID, refID)
+		if resolveErr == nil && !requireWriteBusiness(c, bizID) {
+			return
+		}
+	}
 	var req types.MoveMainlineNodeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

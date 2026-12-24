@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	authn "github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
 	"github.com/openwende/cmdb/server/pkg/config"
@@ -180,7 +181,11 @@ func TestCORSMiddleware(t *testing.T) {
 func TestServerDoesNotMountRetiredV2Routes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	srv := New(newTestConfig(t), newTestDatabase(t), Options{})
+	srv := New(newTestConfig(t), newTestDatabase(t), Options{
+		ScopeResolver: authn.NewLookupScopeResolver(func(context.Context, uuid.UUID) ([]uint64, error) {
+			return nil, nil
+		}),
+	})
 	for _, route := range srv.router.Routes() {
 		require.NotContains(t, route.Path, "/api/v2")
 	}
@@ -232,6 +237,8 @@ func TestServerCompositionRootSharesCoreServices(t *testing.T) {
 	srv := New(newTestConfig(t), newTestDatabase(t), Options{})
 	require.NotNil(t, srv.deps.jwtManager)
 	require.Same(t, srv.deps.jwtManager, srv.deps.authMiddleware.Manager())
+	require.NotNil(t, srv.deps.scopeResolver)
+	require.Equal(t, srv.deps.scopeResolver, srv.deps.authMiddleware.ScopeResolver())
 	require.NotNil(t, srv.deps.mainlineService)
 	require.NotNil(t, srv.deps.hostMembershipService)
 	require.NotNil(t, srv.deps.topologyService)

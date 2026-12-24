@@ -8,7 +8,10 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/openwende/cmdb/server/internal/auth"
+	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 )
 
 // Service 进程管理服务
@@ -219,6 +222,19 @@ func (s *service) CreateProcess(ctx context.Context, req *types.CreateProcessReq
 		return nil, fmt.Errorf("模块不存在: %w", err)
 	}
 
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		if !scope.CanWriteBusiness(template.BusinessID) || !scope.CanWriteBusiness(module.BusinessID) {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business")
+		}
+		placements, placeErr := storage.ListHostPlacements(ctx, s.db, []uuid.UUID{req.HostID})
+		if placeErr != nil {
+			return nil, placeErr
+		}
+		if !scope.CanWriteHostPlacements(placements[req.HostID]) {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to host")
+		}
+	}
+
 	// 序列化绑定信息
 	var bindInfoJSON []byte
 	if len(req.BindInfo) > 0 {
@@ -266,7 +282,21 @@ func (s *service) ListProcesses(ctx context.Context, params *ProcessQueryParams)
 	var processes []types.Process
 	var total int64
 
-	query := s.db.Model(&types.Process{})
+	query := s.db.WithContext(ctx).Model(&types.Process{})
+
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		if params.BusinessID != nil {
+			if !scope.CanReadBusiness(*params.BusinessID) {
+				return []types.Process{}, 0, nil
+			}
+		} else {
+			allowed := scope.AllowedBusinessIDs()
+			if len(allowed) == 0 {
+				return []types.Process{}, 0, nil
+			}
+			query = query.Where("business_id IN ?", allowed)
+		}
+	}
 
 	if params.BusinessID != nil {
 		query = query.Where("business_id = ?", *params.BusinessID)
@@ -355,6 +385,15 @@ func (s *service) DeleteProcess(ctx context.Context, id uint64) error {
 
 // BatchCreateProcesses 批量创建进程（为多台主机创建相同进程）
 func (s *service) BatchCreateProcesses(ctx context.Context, req *types.BatchCreateProcessRequest) (*types.BatchOperationResult, error) {
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		var module types.Module
+		if err := s.db.WithContext(ctx).First(&module, req.ModuleID).Error; err == nil {
+			if !scope.CanWriteBusiness(module.BusinessID) {
+				return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to module business")
+			}
+		}
+	}
+
 	result := &types.BatchOperationResult{
 		Total:  len(req.HostIDs),
 		Errors: make([]string, 0),
@@ -397,8 +436,27 @@ func (s *service) GetProcessStatus(ctx context.Context, processID uint64) (*type
 
 // ListProcessesWithStatus 获取进程列表（含状态）
 func (s *service) ListProcessesWithStatus(ctx context.Context, hostID uuid.UUID) ([]types.ProcessWithStatus, error) {
+	scope := auth.EffectiveScope(ctx)
+	if !scope.IsUnrestricted() {
+		placements, err := storage.ListHostPlacements(ctx, s.db, []uuid.UUID{hostID})
+		if err != nil {
+			return nil, err
+		}
+		if !scope.CanReadHostPlacements(placements[hostID]) {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to host")
+		}
+	}
+
 	var processes []types.Process
-	if err := s.db.Where("host_id = ?", hostID).
+	query := s.db.WithContext(ctx).Where("host_id = ?", hostID)
+	if !scope.IsUnrestricted() {
+		allowed := scope.AllowedBusinessIDs()
+		if len(allowed) == 0 {
+			return []types.ProcessWithStatus{}, nil
+		}
+		query = query.Where("business_id IN ?", allowed)
+	}
+	if err := query.
 		Preload("ProcessTemplate").
 		Find(&processes).Error; err != nil {
 		return nil, err
@@ -421,6 +479,16 @@ func (s *service) ListProcessesWithStatus(ctx context.Context, hostID uuid.UUID)
 
 // GetModuleProcessSummary 获取模块的进程统计摘要
 func (s *service) GetModuleProcessSummary(ctx context.Context, moduleID uint64) (map[string]int, error) {
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		var module types.Module
+		if err := s.db.WithContext(ctx).First(&module, moduleID).Error; err != nil {
+			return nil, err
+		}
+		if !scope.CanReadBusiness(module.BusinessID) {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to module business")
+		}
+	}
+
 	summary := map[string]int{
 		"total":   0,
 		"running": 0,

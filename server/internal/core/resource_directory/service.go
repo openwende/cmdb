@@ -8,9 +8,11 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/core/host_membership"
 	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 )
 
 // Service 资源目录管理服务
@@ -443,17 +445,61 @@ func (s *service) MoveHostsInPool(ctx context.Context, req *types.MoveHostsInPoo
 
 // AllocateHosts 分配主机到业务模块
 func (s *service) AllocateHosts(ctx context.Context, req *types.AllocateHostsRequest) (*types.ResourcePoolLifecycleResult, error) {
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		if !scope.CanAccessPool() {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to resource pool")
+		}
+		var mod struct{ BusinessID uint64 }
+		if err := s.db.WithContext(ctx).Table("modules").Select("business_id").
+			Where("id = ? AND deleted_at IS NULL", req.TargetModuleID).Take(&mod).Error; err == nil {
+			if !scope.CanWriteBusiness(mod.BusinessID) {
+				return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to target business")
+			}
+		}
+		placements, err := storage.ListHostPlacements(ctx, s.db, req.HostIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, hostID := range req.HostIDs {
+			if !scope.CanWriteHostPlacements(placements[hostID]) {
+				return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to host")
+			}
+		}
+	}
 	// 分配到业务空闲机经统一归属通道（主机进该业务模块 + 移出资源池，原子；修 R1 双重归属）。
 	return s.allocateViaMembership(ctx, req)
 }
 
 // ReclaimHosts 回收主机到资源池
 func (s *service) ReclaimHosts(ctx context.Context, req *types.ReclaimHostsRequest, reclaimedBy string) (*types.ResourcePoolLifecycleResult, error) {
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		if !scope.CanAccessPool() {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to resource pool")
+		}
+		placements, err := storage.ListHostPlacements(ctx, s.db, req.HostIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, hostID := range req.HostIDs {
+			if !scope.CanWriteHostPlacements(placements[hostID]) {
+				return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to host")
+			}
+		}
+	}
 	// 回收到资源池经统一归属通道（删业务模块归属 + 增资源池归属，原子；I2 互斥）。
 	return s.reclaimViaMembership(ctx, req, reclaimedBy)
 }
 
 func (s *service) GetHostLifecycle(ctx context.Context, hostID uuid.UUID) (*types.ResourcePoolHostLifecycle, error) {
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		placements, err := storage.ListHostPlacements(ctx, s.db, []uuid.UUID{hostID})
+		if err != nil {
+			return nil, err
+		}
+		if !scope.CanReadHostPlacements(placements[hostID]) {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to host")
+		}
+	}
 	// 读切换：主机生命周期状态读 host_node_memberships（pool_directory→在池；biz_module→已分配）。
 	var memberships []types.HostNodeMembership
 	if err := s.db.WithContext(ctx).Where("host_id = ?", hostID).Find(&memberships).Error; err != nil {

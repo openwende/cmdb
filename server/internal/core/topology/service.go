@@ -9,11 +9,13 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/core/auditlog"
 	"github.com/openwende/cmdb/server/internal/core/host_membership"
 	"github.com/openwende/cmdb/server/internal/core/mainline"
 	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 )
 
 // TopologyHostRow is the scan target for node-level host queries.
@@ -61,6 +63,8 @@ type Service interface {
 	// Methods used by handlers to avoid direct DB access.
 	GetModuleHosts(ctx context.Context, moduleID uint64, page, pageSize int) ([]types.Host, int64, error)
 	GetNodeHosts(ctx context.Context, nodeType, refID, keyword string, page, pageSize int) ([]TopologyHostRow, int64, error)
+	ResolveNodeBusinessID(ctx context.Context, nodeType, refID string) (uint64, error)
+	GetHostPlacements(ctx context.Context, hostIDs []uuid.UUID) (map[uuid.UUID][]types.HostPlacement, error)
 }
 
 type service struct {
@@ -520,9 +524,19 @@ func (s *service) MoveSet(ctx context.Context, setID uint64, targetBusinessID ui
 func (s *service) GetTopologyTree(ctx context.Context, req *types.GetTopologyTreeRequest) ([]types.TopologyTreeNode, error) {
 	var businesses []types.Business
 
+	scope := auth.EffectiveScope(ctx)
 	query := s.db.Where("deleted_at IS NULL")
 	if req.BusinessID != nil {
+		if !scope.CanReadBusiness(*req.BusinessID) {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to business")
+		}
 		query = query.Where("id = ?", *req.BusinessID)
+	} else if !scope.IsUnrestricted() {
+		allowed := scope.AllowedBusinessIDs()
+		if len(allowed) == 0 {
+			return []types.TopologyTreeNode{}, nil
+		}
+		query = query.Where("id IN ?", allowed)
 	}
 
 	if err := query.Order("name ASC").Find(&businesses).Error; err != nil {
@@ -862,10 +876,27 @@ func (s *service) GetStatistics(ctx context.Context, businessID *uint64) (*types
 		ByServiceType: make(map[string]int),
 	}
 
+	scope := auth.EffectiveScope(ctx)
+	var allowed []uint64
+	if !scope.IsUnrestricted() {
+		if businessID != nil {
+			if !scope.CanReadBusiness(*businessID) {
+				return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to business")
+			}
+		} else {
+			allowed = scope.AllowedBusinessIDs()
+			if len(allowed) == 0 {
+				return stats, nil
+			}
+		}
+	}
+
 	// 业务数量
 	bizQuery := s.db.Model(&types.Business{})
 	if businessID != nil {
 		bizQuery = bizQuery.Where("id = ?", *businessID)
+	} else if len(allowed) > 0 {
+		bizQuery = bizQuery.Where("id IN ?", allowed)
 	}
 	bizQuery.Count(&stats.BusinessCount)
 
@@ -873,6 +904,8 @@ func (s *service) GetStatistics(ctx context.Context, businessID *uint64) (*types
 	setQuery := s.db.Model(&types.Set{})
 	if businessID != nil {
 		setQuery = setQuery.Where("business_id = ?", *businessID)
+	} else if len(allowed) > 0 {
+		setQuery = setQuery.Where("business_id IN ?", allowed)
 	}
 	setQuery.Count(&stats.SetCount)
 
@@ -880,6 +913,8 @@ func (s *service) GetStatistics(ctx context.Context, businessID *uint64) (*types
 	moduleQuery := s.db.Model(&types.Module{})
 	if businessID != nil {
 		moduleQuery = moduleQuery.Where("business_id = ?", *businessID)
+	} else if len(allowed) > 0 {
+		moduleQuery = moduleQuery.Where("business_id IN ?", allowed)
 	}
 	moduleQuery.Count(&stats.ModuleCount)
 
@@ -888,6 +923,12 @@ func (s *service) GetStatistics(ctx context.Context, businessID *uint64) (*types
 		s.db.Table("host_node_memberships hnm").
 			Joins("JOIN hosts ON hosts.id = hnm.host_id").
 			Where("hnm.business_id = ? AND hnm.node_kind = ? AND hosts.deleted_at IS NULL", *businessID, types.NodeKindBizModule).
+			Distinct("hnm.host_id").
+			Count(&stats.HostCount)
+	} else if len(allowed) > 0 {
+		s.db.Table("host_node_memberships hnm").
+			Joins("JOIN hosts ON hosts.id = hnm.host_id").
+			Where("hnm.business_id IN ? AND hnm.node_kind = ? AND hosts.deleted_at IS NULL", allowed, types.NodeKindBizModule).
 			Distinct("hnm.host_id").
 			Count(&stats.HostCount)
 	} else {
@@ -901,10 +942,13 @@ func (s *service) GetStatistics(ctx context.Context, businessID *uint64) (*types
 		EnvType string
 		Count   int
 	}
-	s.db.Model(&types.Set{}).
-		Select("env_type, count(*) as count").
-		Group("env_type").
-		Scan(&envStats)
+	envQ := s.db.Model(&types.Set{}).Select("env_type, count(*) as count")
+	if businessID != nil {
+		envQ = envQ.Where("business_id = ?", *businessID)
+	} else if len(allowed) > 0 {
+		envQ = envQ.Where("business_id IN ?", allowed)
+	}
+	envQ.Group("env_type").Scan(&envStats)
 	for _, stat := range envStats {
 		if stat.EnvType != "" {
 			stats.ByEnvType[stat.EnvType] = stat.Count
@@ -916,10 +960,13 @@ func (s *service) GetStatistics(ctx context.Context, businessID *uint64) (*types
 		ServiceType string
 		Count       int
 	}
-	s.db.Model(&types.Module{}).
-		Select("service_type, count(*) as count").
-		Group("service_type").
-		Scan(&serviceStats)
+	svcQ := s.db.Model(&types.Module{}).Select("service_type, count(*) as count")
+	if businessID != nil {
+		svcQ = svcQ.Where("business_id = ?", *businessID)
+	} else if len(allowed) > 0 {
+		svcQ = svcQ.Where("business_id IN ?", allowed)
+	}
+	svcQ.Group("service_type").Scan(&serviceStats)
 	for _, stat := range serviceStats {
 		if stat.ServiceType != "" {
 			stats.ByServiceType[stat.ServiceType] = stat.Count
@@ -1054,6 +1101,43 @@ func (s *service) apiNodeIcon(ctx context.Context, node *types.MainlineInstance)
 			return model.Icon
 		}
 		return node.ModelName
+	}
+}
+
+func (s *service) GetHostPlacements(ctx context.Context, hostIDs []uuid.UUID) (map[uuid.UUID][]types.HostPlacement, error) {
+	return storage.ListHostPlacements(ctx, s.db, hostIDs)
+}
+
+func (s *service) ResolveNodeBusinessID(ctx context.Context, nodeType, refID string) (uint64, error) {
+	switch nodeType {
+	case "business":
+		return mainline.ParseRefUint(refID)
+	case "set", "idle_set":
+		id, err := mainline.ParseRefUint(refID)
+		if err != nil {
+			return 0, err
+		}
+		var row struct{ BusinessID uint64 }
+		if err := s.db.WithContext(ctx).Table("sets").Select("business_id").Where("id = ? AND deleted_at IS NULL", id).Take(&row).Error; err != nil {
+			return 0, err
+		}
+		return row.BusinessID, nil
+	case "module", "idle_module":
+		id, err := mainline.ParseRefUint(refID)
+		if err != nil {
+			return 0, err
+		}
+		var row struct{ BusinessID uint64 }
+		if err := s.db.WithContext(ctx).Table("modules").Select("business_id").Where("id = ? AND deleted_at IS NULL", id).Take(&row).Error; err != nil {
+			return 0, err
+		}
+		return row.BusinessID, nil
+	default:
+		node, err := s.mainline.GetNodeByRef(ctx, types.TopologyNodeType(nodeType), refID)
+		if err != nil {
+			return 0, err
+		}
+		return node.BusinessID, nil
 	}
 }
 

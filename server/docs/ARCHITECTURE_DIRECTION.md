@@ -78,7 +78,7 @@
 | P1 数据来源收敛 | 主线模型作为业务拓扑的权威数据，主机归属统一到 `host_node_memberships`；补齐服务端统一装配与安全止血 | 已完成：`host_module_relations` 等旧三表已删除，`core/projection` 已移除，`instance_handler` 已移除 `X-Tenant-ID` 请求头信任，CORS 配置与单点 Composition Root 已收口 |
 | P2 元数据统一 | 两套动态模型合一（见 ADR-4） | 已完成：B 套（`dynamic_models` / `dynamic_attributes` / `resources`）已吸收模型分组与主线元数据，迁移 `20261224120000_unify_dynamic_models` 退役 A 套表（`models` / `model_attributes` / 分区 `model_instances`），前端全量切至 `/api/v1/model-groups` 与 `/api/v1/dynamic-models/*` 并清零 `web/src/mock/` |
 | P3 关系图 | 第一层可信关系图、事件流、期望状态与实际状态 | 准备中：遗留 v2 `core/resource_graph` 代码、路由与运行时建表已彻底移除，待按 ADR-2 用朴素 PostgreSQL 建模实现 |
-| P4 AI 能力与权限 | 自然语言查询、自动发现、影响分析、漂移检测；业务级读写权限隔离（见 ADR-5） | 部分完成：MCP 服务和 [`ai/`](../../ai/README.zh-CN.md) 的调查助手已实现；业务级权限隔离、自动发现、影响分析、漂移检测待实施 |
+| P4 AI 能力与权限 | 自然语言查询、自动发现、影响分析、漂移检测；业务级读写权限隔离（见 ADR-5） | 进行中：MCP 服务、[`ai/`](../../ai/README.zh-CN.md) 调查助手及 ADR-5 业务级读写隔离（`auth_user_businesses` + 可插拔 `auth.ScopeResolver`，REST 与 `/mcp` 统一执行、含跨业务隔离不变量测试与前端用户管理业务分配 UI）已完成；自动发现、影响分析、漂移检测待实施 |
 
 ---
 
@@ -118,9 +118,9 @@
 - **契合 10 万规模定位：** 退役按 `model_id` 动态 LIST 分区的 `model_instances`，消除过早优化带来的运维与测试复杂度。
 - **1.0 前轻包袱演进：** 项目处于 1.0 前早期开发阶段，无存量生产库兼容负担，允许通过新 migration 完成表结构收敛，并同步统一前后端 API 响应格式。
 
-### ADR-5：权限演进至业务级读写隔离，REST 与 MCP 复用同一过滤口径
+### ADR-5：权限演进至业务级读写隔离，REST 与 MCP 复用同一过滤口径（已实现）
 
-**决策：** 权限模型从当前全局三角色（`admin` / `editor` / `viewer`）演进为业务级读写隔离：`admin` 全局可见可写，非管理员仅能查看和操作其所属业务的资源与变更记录；`/mcp` 与 REST API 必须复用同一套业务权限过滤逻辑。在真正引入多租户体系之前，服务端统一使用 `SystemTenantID`，禁止信任客户端请求头（如 `X-Tenant-ID`）。
+**决策：** 保留全局三角色（`admin` / `editor` / `viewer`），通过最小表 `auth_user_businesses (user_id, business_id)` 与单一可插拔接口 `auth.ScopeResolver` 实现业务级读写隔离：`admin` 全局可见可写；非管理员仅能查看和操作其授权业务的数据与审计；已分配业务的 `editor` 可见资源池并向其授权业务分配/回收主机，`viewer` 与未分配账号不可见资源池；动态模型元数据对 `editor` 开放，带 `business_id` 的实例严格按业务隔离；`/mcp` 与 REST API 共享同一个 `ScopeResolver` 实例与 `AccessScope` 判定方法，且 `business_personnel` 联系人继续与权限解耦。未来对接统一跨产品权限平台时，仅需通过 `server.Options.ScopeResolver` 替换解析实现。在真正引入多租户体系之前，服务端统一使用 `SystemTenantID`，禁止信任客户端请求头（如 `X-Tenant-ID`）。
 
 **理由：**
 

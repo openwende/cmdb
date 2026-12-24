@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/types"
 )
 
@@ -26,6 +27,7 @@ type HostRepository interface {
 	DeleteHost(ctx context.Context, id uuid.UUID) error
 	CheckIPConflict(ctx context.Context, cloudAreaID *uuid.UUID, primaryIP string, excludeHostID *uuid.UUID) (bool, error)
 	HostStatistics(ctx context.Context) (*types.HostStatistics, error)
+	GetHostPlacements(ctx context.Context, hostIDs []uuid.UUID) (map[uuid.UUID][]types.HostPlacement, error)
 }
 
 type hostRepository struct {
@@ -161,6 +163,13 @@ func (r *hostRepository) ListHosts(ctx context.Context, tenantID uuid.UUID, para
 	query := r.db.WithContext(ctx).
 		Model(&types.Host{}).
 		Where("hosts.tenant_id = ? AND hosts.deleted_at IS NULL", tenantID)
+
+	scope := auth.EffectiveScope(ctx)
+	var ok bool
+	query, ok = applyHostScopeFilter(query, "hosts", scope)
+	if !ok {
+		return []types.Host{}, 0, nil
+	}
 
 	// 应用过滤条件
 	if params.CloudAreaID != nil {
@@ -447,6 +456,38 @@ func (r *hostRepository) fillHostRelations(ctx context.Context, hosts []*types.H
 	return nil
 }
 
+// GetHostPlacements 查询主机当前归属（业务模块 / 资源池目录），供权限与详情共用。
+func (r *hostRepository) GetHostPlacements(ctx context.Context, hostIDs []uuid.UUID) (map[uuid.UUID][]types.HostPlacement, error) {
+	return ListHostPlacements(ctx, r.db, hostIDs)
+}
+
+func applyHostScopeFilter(q *gorm.DB, hostAlias string, scope auth.AccessScope) (*gorm.DB, bool) {
+	if scope.IsUnrestricted() {
+		return q, true
+	}
+	allowed := scope.AllowedBusinessIDs()
+	if len(allowed) == 0 && !scope.CanAccessPool() {
+		return q, false
+	}
+	idCol := hostAlias + ".id"
+	if scope.CanAccessPool() && len(allowed) > 0 {
+		return q.Where(
+			"(EXISTS (SELECT 1 FROM host_node_memberships hnm_s WHERE hnm_s.host_id = "+idCol+" AND hnm_s.node_kind = ? AND hnm_s.business_id IN ?) OR EXISTS (SELECT 1 FROM host_node_memberships hnm_p WHERE hnm_p.host_id = "+idCol+" AND hnm_p.node_kind = ?) OR NOT EXISTS (SELECT 1 FROM host_node_memberships hnm_a WHERE hnm_a.host_id = "+idCol+"))",
+			types.NodeKindBizModule, allowed, types.NodeKindPoolDirectory,
+		), true
+	}
+	if len(allowed) > 0 {
+		return q.Where(
+			"EXISTS (SELECT 1 FROM host_node_memberships hnm_s WHERE hnm_s.host_id = "+idCol+" AND hnm_s.node_kind = ? AND hnm_s.business_id IN ?)",
+			types.NodeKindBizModule, allowed,
+		), true
+	}
+	return q.Where(
+		"(EXISTS (SELECT 1 FROM host_node_memberships hnm_p WHERE hnm_p.host_id = "+idCol+" AND hnm_p.node_kind = ?) OR NOT EXISTS (SELECT 1 FROM host_node_memberships hnm_a WHERE hnm_a.host_id = "+idCol+"))",
+		types.NodeKindPoolDirectory,
+	), true
+}
+
 // HostStatistics 按维度聚合主机数量（os_type / 业务 / 管控区域），供运营概览分布图（R4）。
 func (r *hostRepository) HostStatistics(ctx context.Context) (*types.HostStatistics, error) {
 	db := r.db.WithContext(ctx)
@@ -456,38 +497,54 @@ func (r *hostRepository) HostStatistics(ctx context.Context) (*types.HostStatist
 		ByCloudArea: []types.HostStatBucket{},
 	}
 
+	scope := auth.EffectiveScope(ctx)
+
 	// 按操作系统类型
-	if err := db.Table("hosts").
-		Select("COALESCE(NULLIF(os_type, ''), '未知') AS name, COUNT(*) AS count").
-		Where("deleted_at IS NULL AND is_destroyed = false").
-		Group("os_type").
-		Order("count DESC").
-		Scan(&stats.ByOSType).Error; err != nil {
+	osQ, ok := applyHostScopeFilter(
+		db.Table("hosts AS h").
+			Select("COALESCE(NULLIF(h.os_type, ''), '未知') AS name, COUNT(*) AS count").
+			Where("h.deleted_at IS NULL AND h.is_destroyed = false"),
+		"h", scope,
+	)
+	if !ok {
+		return stats, nil
+	}
+	if err := osQ.Group("h.os_type").Order("count DESC").Scan(&stats.ByOSType).Error; err != nil {
 		return nil, err
 	}
 
 	// 按管控区域
-	if err := db.Table("hosts AS h").
-		Select("COALESCE(NULLIF(ca.name, ''), '未分配') AS name, COUNT(*) AS count").
-		Joins("LEFT JOIN cloud_areas ca ON ca.id = h.cloud_area_id").
-		Where("h.deleted_at IS NULL AND h.is_destroyed = false").
-		Group("ca.name").
-		Order("count DESC").
-		Scan(&stats.ByCloudArea).Error; err != nil {
+	areaQ, _ := applyHostScopeFilter(
+		db.Table("hosts AS h").
+			Select("COALESCE(NULLIF(ca.name, ''), '未分配') AS name, COUNT(*) AS count").
+			Joins("LEFT JOIN cloud_areas ca ON ca.id = h.cloud_area_id").
+			Where("h.deleted_at IS NULL AND h.is_destroyed = false"),
+		"h", scope,
+	)
+	if err := areaQ.Group("ca.name").Order("count DESC").Scan(&stats.ByCloudArea).Error; err != nil {
 		return nil, err
 	}
 
 	// 按业务（无归属计入"未分配"；跨多业务的主机在各业务各计一次）
-	// 读切换：业务归属读 host_node_memberships biz_module 的冗余列 business_id；
-	// node_kind 过滤放 LEFT JOIN ON 子句，无业务模块归属者落 b.name NULL→"未分配"。
-	if err := db.Table("hosts AS h").
-		Select("COALESCE(b.name, '未分配') AS name, COUNT(DISTINCT h.id) AS count").
-		Joins("LEFT JOIN host_node_memberships hnm ON hnm.host_id = h.id AND hnm.node_kind = ?", types.NodeKindBizModule).
-		Joins("LEFT JOIN businesses b ON b.id = hnm.business_id AND b.deleted_at IS NULL").
-		Where("h.deleted_at IS NULL AND h.is_destroyed = false").
-		Group("b.name").
-		Order("count DESC").
-		Scan(&stats.ByBusiness).Error; err != nil {
+	bizQ, _ := applyHostScopeFilter(
+		db.Table("hosts AS h").
+			Select("COALESCE(b.name, '未分配') AS name, COUNT(DISTINCT h.id) AS count").
+			Joins("LEFT JOIN host_node_memberships hnm ON hnm.host_id = h.id AND hnm.node_kind = ?", types.NodeKindBizModule).
+			Joins("LEFT JOIN businesses b ON b.id = hnm.business_id AND b.deleted_at IS NULL").
+			Where("h.deleted_at IS NULL AND h.is_destroyed = false"),
+		"h", scope,
+	)
+	if !scope.IsUnrestricted() {
+		allowed := scope.AllowedBusinessIDs()
+		if scope.CanAccessPool() && len(allowed) > 0 {
+			bizQ = bizQ.Where("(hnm.business_id IS NULL OR hnm.business_id IN ?)", allowed)
+		} else if len(allowed) > 0 {
+			bizQ = bizQ.Where("hnm.business_id IN ?", allowed)
+		} else {
+			bizQ = bizQ.Where("hnm.business_id IS NULL")
+		}
+	}
+	if err := bizQ.Group("b.name").Order("count DESC").Scan(&stats.ByBusiness).Error; err != nil {
 		return nil, err
 	}
 

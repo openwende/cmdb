@@ -209,7 +209,7 @@
     "userManagement": {
       "entry": "Users",
       "title": "User Management",
-      "subtitle": "Manage in-app accounts, fixed roles, and account status. This version keeps the role model intentionally small: admin / editor / viewer.",
+      "subtitle": "Manage in-app accounts, roles (admin / editor / viewer), and authorized business scopes. Both REST and AI Assistant (MCP) enforce the same business scope.",
       "actions": {
         "create": "Create User",
         "edit": "Edit User",
@@ -220,12 +220,14 @@
         "displayName": "Display Name",
         "password": "Password",
         "role": "Role",
-        "status": "Status"
+        "status": "Status",
+        "businessScope": "Authorized Businesses"
       },
       "columns": {
         "username": "Username",
         "displayName": "Display Name",
         "role": "Role",
+        "businessScope": "Authorized Businesses",
         "status": "Status",
         "lastLoginAt": "Last Login",
         "updatedAt": "Updated At",
@@ -234,7 +236,14 @@
       "placeholders": {
         "username": "Enter username",
         "displayName": "Enter display name",
-        "password": "Enter new password"
+        "password": "Enter new password",
+        "businessScope": "Select businesses accessible to this user (empty = no business access)"
+      },
+      "scope": {
+        "allBusinesses": "All Businesses",
+        "unassigned": "Unassigned",
+        "adminHint": "Administrators automatically have full read/write access to all businesses and the resource pool.",
+        "help": "Non-admins only see and operate resources inside their assigned businesses. Editors with at least one business can inspect the resource pool and allocate/reclaim hosts for their businesses."
       },
       "roles": {
         "admin": "Administrator",

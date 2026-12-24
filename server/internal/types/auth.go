@@ -39,6 +39,16 @@ func (AuthUserRole) TableName() string {
 	return "auth_user_roles"
 }
 
+type AuthUserBusiness struct {
+	UserID     uuid.UUID `json:"user_id" gorm:"type:uuid;primaryKey"`
+	BusinessID uint64    `json:"business_id" gorm:"primaryKey"`
+	AssignedAt time.Time `json:"assigned_at"`
+}
+
+func (AuthUserBusiness) TableName() string {
+	return "auth_user_businesses"
+}
+
 type AuthLoginRequest struct {
 	Username string `json:"username" binding:"required"`
 	Password string `json:"password" binding:"required"`
@@ -49,6 +59,7 @@ type AuthUserProfile struct {
 	Username    string    `json:"username"`
 	DisplayName string    `json:"display_name"`
 	Roles       []string  `json:"roles"`
+	BusinessIDs []uint64  `json:"business_ids"`
 }
 
 type AuthLoginResponse struct {
@@ -64,6 +75,7 @@ type AuthManagedUser struct {
 	DisplayName string     `json:"display_name"`
 	Status      string     `json:"status"`
 	Role        string     `json:"role"`
+	BusinessIDs []uint64   `json:"business_ids"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
@@ -86,16 +98,18 @@ type AuthUserOptionsResponse struct {
 }
 
 type AuthCreateUserRequest struct {
-	Username    string `json:"username" binding:"required,min=3,max=64"`
-	DisplayName string `json:"display_name" binding:"required,min=1,max=128"`
-	Password    string `json:"password" binding:"required,min=8,max=128"`
-	Role        string `json:"role" binding:"required"`
+	Username    string   `json:"username" binding:"required,min=3,max=64"`
+	DisplayName string   `json:"display_name" binding:"required,min=1,max=128"`
+	Password    string   `json:"password" binding:"required,min=8,max=128"`
+	Role        string   `json:"role" binding:"required"`
+	BusinessIDs []uint64 `json:"business_ids"`
 }
 
 type AuthUpdateUserRequest struct {
-	DisplayName string `json:"display_name" binding:"required,min=1,max=128"`
-	Status      string `json:"status" binding:"required"`
-	Role        string `json:"role" binding:"required"`
+	DisplayName string   `json:"display_name" binding:"required,min=1,max=128"`
+	Status      string   `json:"status" binding:"required"`
+	Role        string   `json:"role" binding:"required"`
+	BusinessIDs []uint64 `json:"business_ids"`
 }
 
 type AuthResetPasswordRequest struct {

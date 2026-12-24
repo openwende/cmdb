@@ -30,8 +30,12 @@ func NewAuditRepository(db *gorm.DB) AuditRepository {
 func (r *auditRepository) ListAuditLogs(ctx context.Context, params *types.AuditQueryParams) ([]types.AuditLogRow, int64, error) {
 	// 审计表自包含：展示字段直接取写入时落库的冗余列（resource_name/biz_name），
 	// configs 取变更快照（after 优先，delete 取 before），无需 join 活表 resources/businesses。
+	configsExpr := "COALESCE((COALESCE(rh.after_data, rh.before_data))::text, '{}')"
+	if r.db.Dialector.Name() == "sqlite" {
+		configsExpr = "COALESCE(COALESCE(rh.after_data, rh.before_data), '{}')"
+	}
 	base := r.db.WithContext(ctx).Table("resource_histories rh").
-		Select("rh.id, rh.resource_id, rh.model_uid, rh.change_type, rh.before_data, rh.after_data, rh.changed_by, rh.changed_at, rh.client_ip, COALESCE(rh.resource_name, '') AS resource_name, COALESCE((COALESCE(rh.after_data, rh.before_data))::text, '{}') AS resource_configs, COALESCE(rh.biz_name, '') AS biz_name")
+		Select("rh.id, rh.resource_id, rh.model_uid, rh.change_type, rh.before_data, rh.after_data, rh.changed_by, rh.changed_at, rh.client_ip, COALESCE(rh.resource_name, '') AS resource_name, " + configsExpr + " AS resource_configs, COALESCE(rh.biz_name, '') AS biz_name")
 
 	base = r.applyFilters(base, params)
 
@@ -148,6 +152,22 @@ func (r *auditRepository) applyFilters(q *gorm.DB, p *types.AuditQueryParams) *g
 	if p.BusinessID != 0 {
 		bizIDStr := fmt.Sprint(p.BusinessID)
 		q = q.Where(fmt.Sprintf("%s->>'business_id' = ?", snapshot), bizIDStr)
+	}
+
+	if p.RestrictBusinesses {
+		if len(p.AllowedBusinessIDs) == 0 {
+			q = q.Where("1 = 0")
+		} else {
+			allowed := make([]string, len(p.AllowedBusinessIDs))
+			for i, id := range p.AllowedBusinessIDs {
+				allowed[i] = fmt.Sprint(id)
+			}
+			if r.db.Dialector.Name() == "sqlite" {
+				q = q.Where("(CAST(json_extract(rh.after_data, '$.business_id') AS TEXT) IN ? OR CAST(json_extract(rh.before_data, '$.business_id') AS TEXT) IN ?)", allowed, allowed)
+			} else {
+				q = q.Where("(rh.after_data->>'business_id' IN ? OR rh.before_data->>'business_id' IN ?)", allowed, allowed)
+			}
+		}
 	}
 
 	return q

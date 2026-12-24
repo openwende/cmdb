@@ -41,6 +41,14 @@ func runtimeAuthDDL(dialect string) []string {
 			)`,
 			`CREATE INDEX IF NOT EXISTS idx_auth_user_roles_user_id ON auth_user_roles (user_id)`,
 			`CREATE INDEX IF NOT EXISTS idx_auth_user_roles_role ON auth_user_roles (role)`,
+			`CREATE TABLE IF NOT EXISTS auth_user_businesses (
+				user_id TEXT NOT NULL,
+				business_id INTEGER NOT NULL,
+				assigned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+				PRIMARY KEY (user_id, business_id)
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_auth_user_businesses_user_id ON auth_user_businesses (user_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_auth_user_businesses_business_id ON auth_user_businesses (business_id)`,
 		}
 	}
 
@@ -63,6 +71,14 @@ func runtimeAuthDDL(dialect string) []string {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_auth_user_roles_user_id ON auth_user_roles (user_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_auth_user_roles_role ON auth_user_roles (role)`,
+		`CREATE TABLE IF NOT EXISTS auth_user_businesses (
+			user_id UUID NOT NULL,
+			business_id BIGINT NOT NULL,
+			assigned_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY (user_id, business_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_auth_user_businesses_user_id ON auth_user_businesses (user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_auth_user_businesses_business_id ON auth_user_businesses (business_id)`,
 	}
 }
 

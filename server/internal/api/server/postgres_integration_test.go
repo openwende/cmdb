@@ -188,7 +188,7 @@ func TestPostgresCanonicalEndToEndAndInvariants(t *testing.T) {
 	setRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/topology/sets", adminToken, map[string]any{
 		"business_id": bizID,
 		"name":        "prod-set",
-		"env_type":    "production",
+		"env_type":    "prod",
 	})
 	require.Equal(t, http.StatusCreated, setRec.Code, setRec.Body.String())
 	var setEnvelope struct {
@@ -289,13 +289,51 @@ func TestPostgresCanonicalEndToEndAndInvariants(t *testing.T) {
 			"endpoint": "10.88.0.20:6379",
 		},
 	})
-	require.Equal(t, http.StatusOK, instRec.Code, instRec.Body.String())
+	require.Equal(t, http.StatusCreated, instRec.Code, instRec.Body.String())
 
 	listInstRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/dynamic-models/pg_cache_node/instances", viewerToken, nil)
 	require.Equal(t, http.StatusOK, listInstRec.Code, listInstRec.Body.String())
 	require.Contains(t, listInstRec.Body.String(), "10.88.0.20:6379")
 
-	// 4. Retired endpoints remain 404 on real server
+	// 4. ADR-5 Business-level isolation parity on real PostgreSQL (REST + /mcp)
+	bizBRec := doJSONRequest(t, h, http.MethodPost, "/api/v1/businesses", adminToken, map[string]any{
+		"name":       "pg-isolated-biz-b",
+		"identifier": "pg-isolated-biz-b",
+	})
+	require.Equal(t, http.StatusCreated, bizBRec.Code, bizBRec.Body.String())
+	var bizBEnvelope struct {
+		Data struct {
+			ID uint64 `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(bizBRec.Body.Bytes(), &bizBEnvelope))
+	bizBID := bizBEnvelope.Data.ID
+
+	// Assign seeded viewer to bizID only via real admin user update API
+	assignRec := doJSONRequest(t, h, http.MethodPut, "/api/v1/auth/users/"+viewerLogin.User.ID.String(), adminToken, map[string]any{
+		"display_name": viewerLogin.User.DisplayName,
+		"status":       types.AuthUserStatusActive,
+		"role":         types.AuthRoleViewer,
+		"business_ids": []uint64{bizID},
+	})
+	require.Equal(t, http.StatusOK, assignRec.Code, assignRec.Body.String())
+
+	// REST: viewer sees bizID, cannot read bizBID
+	viewerBizList := doJSONRequest(t, h, http.MethodGet, "/api/v1/businesses?limit=50&offset=0", viewerToken, nil)
+	require.Equal(t, http.StatusOK, viewerBizList.Code)
+	require.Contains(t, viewerBizList.Body.String(), "pg-e2e-biz")
+	require.NotContains(t, viewerBizList.Body.String(), "pg-isolated-biz-b")
+	require.Equal(t, http.StatusForbidden, doJSONRequest(t, h, http.MethodGet, fmt.Sprintf("/api/v1/businesses/%d", bizBID), viewerToken, nil).Code)
+
+	// MCP: viewer sees exact same business set via /mcp
+	mcpCode, mcpBizData, mcpErr := doMCPCall(t, h, viewerToken, "search_businesses", nil)
+	require.Equal(t, http.StatusOK, mcpCode)
+	require.False(t, mcpErr)
+	mcpBusinesses := mcpBizData["businesses"].([]any)
+	require.Len(t, mcpBusinesses, 1)
+	require.EqualValues(t, bizID, mcpBusinesses[0].(map[string]any)["business_id"])
+
+	// 5. Retired endpoints remain 404 on real server
 	require.Equal(t, http.StatusNotFound, doJSONRequest(t, h, http.MethodGet, "/api/v2/types", viewerToken, nil).Code)
 	require.Equal(t, http.StatusNotFound, doJSONRequest(t, h, http.MethodGet, "/api/v1/models", viewerToken, nil).Code)
 }

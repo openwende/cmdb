@@ -13,6 +13,7 @@ import (
 
 	"github.com/openwende/cmdb/server/internal/core/topology"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 )
 
 // TopologyHandler 业务拓扑处理器
@@ -58,6 +59,10 @@ func (h *TopologyHandler) GetTopologyTree(c *gin.Context) {
 
 	tree, err := h.service.GetTopologyTree(c.Request.Context(), &req)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -92,6 +97,10 @@ func (h *TopologyHandler) GetNodeChildren(c *gin.Context) {
 		return
 	}
 
+	if !h.requireNodeAccess(c, string(nodeType), idStr, false) {
+		return
+	}
+
 	children, err := h.service.GetNodeChildren(c.Request.Context(), nodeType, nodeID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -120,6 +129,14 @@ func (h *TopologyHandler) GetNodeDetail(c *gin.Context) {
 		return
 	}
 
+	if scope := requestScope(c); !scope.IsUnrestricted() {
+		if nodeType, refID, parseErr := parseTopologyHostNodeID(c.Param("id")); parseErr == nil {
+			if !h.requireNodeAccess(c, nodeType, refID, false) {
+				return
+			}
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"code": 0,
 		"data": detail,
@@ -132,6 +149,9 @@ func (h *TopologyHandler) GetNodeHosts(c *gin.Context) {
 	nodeType, refID, err := parseTopologyHostNodeID(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的节点ID"})
+		return
+	}
+	if !h.requireNodeAccess(c, nodeType, refID, false) {
 		return
 	}
 
@@ -190,6 +210,10 @@ func (h *TopologyHandler) GetStatistics(c *gin.Context) {
 
 	stats, err := h.service.GetStatistics(c.Request.Context(), businessID)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -208,6 +232,9 @@ func (h *TopologyHandler) CreateSet(c *gin.Context) {
 	var req types.CreateSetRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !requireWriteBusiness(c, req.BusinessID) {
 		return
 	}
 
@@ -237,6 +264,9 @@ func (h *TopologyHandler) GetSet(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "集群不存在"})
 		return
 	}
+	if !requireReadBusiness(c, set.BusinessID) {
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"code": 0,
@@ -256,6 +286,9 @@ func (h *TopologyHandler) ListSets(c *gin.Context) {
 	businessID, err := strconv.ParseUint(businessIDStr, 10, 64)
 	if err != nil || businessID == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的业务ID"})
+		return
+	}
+	if !requireReadBusiness(c, businessID) {
 		return
 	}
 
@@ -285,6 +318,9 @@ func (h *TopologyHandler) UpdateSet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if !h.requireNodeAccess(c, "set", strconv.FormatUint(id, 10), true) {
+		return
+	}
 
 	set, err := h.service.UpdateSet(c.Request.Context(), id, &req)
 	if err != nil {
@@ -304,6 +340,10 @@ func (h *TopologyHandler) DeleteSet(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的集群ID"})
+		return
+	}
+
+	if !h.requireNodeAccess(c, "set", strconv.FormatUint(id, 10), true) {
 		return
 	}
 
@@ -335,6 +375,10 @@ func (h *TopologyHandler) MoveSet(c *gin.Context) {
 		return
 	}
 
+	if !h.requireNodeAccess(c, "set", strconv.FormatUint(id, 10), true) || !requireWriteBusiness(c, req.TargetBusinessID) {
+		return
+	}
+
 	if err := h.service.MoveSet(c.Request.Context(), id, req.TargetBusinessID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -354,6 +398,9 @@ func (h *TopologyHandler) CreateModule(c *gin.Context) {
 	var req types.CreateModuleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !h.requireNodeAccess(c, "set", strconv.FormatUint(req.SetID, 10), true) {
 		return
 	}
 
@@ -377,10 +424,16 @@ func (h *TopologyHandler) GetModule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的模块ID"})
 		return
 	}
+	if !h.requireNodeAccess(c, "module", strconv.FormatUint(id, 10), false) {
+		return
+	}
 
 	module, err := h.service.GetModule(c.Request.Context(), id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "模块不存在"})
+		return
+	}
+	if !requireReadBusiness(c, module.BusinessID) {
 		return
 	}
 
@@ -402,6 +455,9 @@ func (h *TopologyHandler) ListModules(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的集群ID"})
 			return
 		}
+		if !h.requireNodeAccess(c, "set", strconv.FormatUint(setID, 10), false) {
+			return
+		}
 
 		modules, err := h.service.ListModules(c.Request.Context(), setID)
 		if err != nil {
@@ -420,6 +476,9 @@ func (h *TopologyHandler) ListModules(c *gin.Context) {
 		businessID, err := strconv.ParseUint(businessIDStr, 10, 64)
 		if err != nil || businessID == 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的业务ID"})
+			return
+		}
+		if !requireReadBusiness(c, businessID) {
 			return
 		}
 
@@ -447,10 +506,16 @@ func (h *TopologyHandler) UpdateModule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的模块ID"})
 		return
 	}
+	if !h.requireNodeAccess(c, "module", strconv.FormatUint(id, 10), false) {
+		return
+	}
 
 	var req types.UpdateModuleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !h.requireNodeAccess(c, "module", strconv.FormatUint(id, 10), true) {
 		return
 	}
 
@@ -474,6 +539,13 @@ func (h *TopologyHandler) DeleteModule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的模块ID"})
 		return
 	}
+	if !h.requireNodeAccess(c, "module", strconv.FormatUint(id, 10), false) {
+		return
+	}
+
+	if !h.requireNodeAccess(c, "module", strconv.FormatUint(id, 10), true) {
+		return
+	}
 
 	if err := h.service.DeleteModule(c.Request.Context(), id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -494,12 +566,20 @@ func (h *TopologyHandler) MoveModule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的模块ID"})
 		return
 	}
+	if !h.requireNodeAccess(c, "module", strconv.FormatUint(id, 10), false) {
+		return
+	}
 
 	var req struct {
 		TargetSetID uint64 `json:"target_set_id" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if !h.requireNodeAccess(c, "module", strconv.FormatUint(id, 10), true) ||
+		!h.requireNodeAccess(c, "set", strconv.FormatUint(req.TargetSetID, 10), true) {
 		return
 	}
 
@@ -522,6 +602,17 @@ func (h *TopologyHandler) TransferHosts(c *gin.Context) {
 	var req types.TransferHostsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !h.requireNodeAccess(c, "module", strconv.FormatUint(req.TargetModuleID, 10), true) {
+		return
+	}
+	if req.SourceModuleID != nil && *req.SourceModuleID != 0 {
+		if !h.requireNodeAccess(c, "module", strconv.FormatUint(*req.SourceModuleID, 10), true) {
+			return
+		}
+	}
+	if !h.requireHostsWriteAccess(c, req.HostIDs) {
 		return
 	}
 
@@ -548,6 +639,10 @@ func (h *TopologyHandler) TransferHostsToPool(c *gin.Context) {
 		return
 	}
 
+	if !requirePoolAccess(c) || !h.requireHostsWriteAccess(c, req.HostIDs) {
+		return
+	}
+
 	result, err := h.service.TransferHostsToPool(c.Request.Context(), req.HostIDs)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -566,6 +661,9 @@ func (h *TopologyHandler) GetModuleHosts(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的模块ID"})
+		return
+	}
+	if !h.requireNodeAccess(c, "module", strconv.FormatUint(id, 10), false) {
 		return
 	}
 
@@ -678,6 +776,9 @@ func (h *TopologyHandler) InitializeBusinessTopology(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的业务ID"})
 		return
 	}
+	if !requireWriteBusiness(c, businessID) {
+		return
+	}
 
 	if err := h.service.InitializeBusinessTopology(c.Request.Context(), businessID); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -688,4 +789,43 @@ func (h *TopologyHandler) InitializeBusinessTopology(c *gin.Context) {
 		"code": 0,
 		"data": gin.H{"message": "初始化成功"},
 	})
+}
+
+func (h *TopologyHandler) requireNodeAccess(c *gin.Context, nodeType, refID string, write bool) bool {
+	scope := requestScope(c)
+	if scope.IsUnrestricted() {
+		return true
+	}
+	bizID, err := h.service.ResolveNodeBusinessID(c.Request.Context(), nodeType, refID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "节点不存在"})
+			return false
+		}
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: unable to verify business access"})
+		return false
+	}
+	if write {
+		return requireWriteBusiness(c, bizID)
+	}
+	return requireReadBusiness(c, bizID)
+}
+
+func (h *TopologyHandler) requireHostsWriteAccess(c *gin.Context, hostIDs []uuid.UUID) bool {
+	scope := requestScope(c)
+	if scope.IsUnrestricted() {
+		return true
+	}
+	placements, err := h.service.GetHostPlacements(c.Request.Context(), hostIDs)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return false
+	}
+	for _, hostID := range hostIDs {
+		if !scope.CanWriteHostPlacements(placements[hostID]) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: no write access to host"})
+			return false
+		}
+	}
+	return true
 }

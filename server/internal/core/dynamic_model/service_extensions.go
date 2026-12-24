@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 	"gorm.io/gorm"
 )
 
@@ -379,8 +381,47 @@ func (s *service) ListInstanceRelations(ctx context.Context, modelUID string, re
 		return nil, err
 	}
 
+	scope := auth.EffectiveScope(ctx)
+	var allowedResourceIDs map[uint64]bool
+	if !scope.IsUnrestricted() && len(rows) > 0 {
+		relatedIDs := make([]uint64, 0, len(rows))
+		seen := make(map[uint64]struct{}, len(rows))
+		for _, row := range rows {
+			otherID := row.TargetID
+			if row.SourceID != resourceID {
+				otherID = row.SourceID
+			}
+			if _, ok := seen[otherID]; !ok {
+				seen[otherID] = struct{}{}
+				relatedIDs = append(relatedIDs, otherID)
+			}
+		}
+		var relatedResources []types.Resource
+		if err := s.db.WithContext(ctx).Where("id IN ?", relatedIDs).Find(&relatedResources).Error; err != nil {
+			return nil, err
+		}
+		bizMap, err := s.resolveResourceBusinessIDs(ctx, relatedResources)
+		if err != nil {
+			return nil, err
+		}
+		allowedResourceIDs = make(map[uint64]bool, len(relatedResources))
+		for _, res := range relatedResources {
+			bizID := bizMap[res.ID]
+			allowedResourceIDs[res.ID] = bizID == 0 || scope.CanReadBusiness(bizID)
+		}
+	}
+
 	items := make([]types.InstanceRelationView, 0, len(rows))
 	for _, row := range rows {
+		if allowedResourceIDs != nil {
+			otherID := row.TargetID
+			if row.SourceID != resourceID {
+				otherID = row.SourceID
+			}
+			if !allowedResourceIDs[otherID] {
+				continue
+			}
+		}
 		item := types.InstanceRelationView{
 			ID:              row.ID,
 			AssociationUID:  row.AssociationUID,
@@ -417,6 +458,28 @@ func (s *service) ListInstanceRelations(ctx context.Context, modelUID string, re
 
 // DeleteRelation 删除关联关系
 func (s *service) DeleteRelation(ctx context.Context, relationID uint64) error {
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		var rel types.Relation
+		if err := s.db.WithContext(ctx).First(&rel, relationID).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return nil
+			}
+			return err
+		}
+		var endpoints []types.Resource
+		if err := s.db.WithContext(ctx).Where("id IN ?", []uint64{rel.SourceID, rel.TargetID}).Find(&endpoints).Error; err != nil {
+			return err
+		}
+		bizMap, err := s.resolveResourceBusinessIDs(ctx, endpoints)
+		if err != nil {
+			return err
+		}
+		for _, ep := range endpoints {
+			if bizID := bizMap[ep.ID]; bizID != 0 && !scope.CanWriteBusiness(bizID) {
+				return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business relation")
+			}
+		}
+	}
 	return s.db.WithContext(ctx).Delete(&types.Relation{}, relationID).Error
 }
 
@@ -459,14 +522,35 @@ func (s *service) GetTopologyGraph(ctx context.Context, modelUID string, startID
 	if err := s.db.WithContext(ctx).Where("id IN ?", resourceIDs).Find(&resources).Error; err != nil {
 		return nil, err
 	}
+	scope := auth.EffectiveScope(ctx)
+	var bizMap map[uint64]uint64
+	if !scope.IsUnrestricted() {
+		var err error
+		bizMap, err = s.resolveResourceBusinessIDs(ctx, resources)
+		if err != nil {
+			return nil, err
+		}
+	}
+	visibleIDs := make([]uint64, 0, len(resourceIDs))
+	visibleSet := make(map[uint64]struct{}, len(resourceIDs))
 	for _, resource := range resources {
+		if bizMap != nil {
+			if bizID := bizMap[resource.ID]; bizID != 0 && !scope.CanReadBusiness(bizID) {
+				continue
+			}
+		}
 		node := nodeMap[resource.ID]
 		node.Configs = decodeJSONObject(resource.Configs)
 		nodeMap[resource.ID] = node
+		visibleIDs = append(visibleIDs, resource.ID)
+		visibleSet[resource.ID] = struct{}{}
 	}
 
-	nodes := make([]types.TopologyGraphNode, 0, len(nodeMap))
+	nodes := make([]types.TopologyGraphNode, 0, len(visibleIDs))
 	for _, id := range resourceIDs {
+		if _, ok := visibleSet[id]; !ok {
+			continue
+		}
 		nodes = append(nodes, nodeMap[id])
 	}
 	sort.SliceStable(nodes, func(i, j int) bool {
@@ -475,6 +559,13 @@ func (s *service) GetTopologyGraph(ctx context.Context, modelUID string, startID
 		}
 		return nodes[i].Depth < nodes[j].Depth
 	})
+
+	if len(visibleIDs) == 0 {
+		return &types.InstanceTopologyGraph{
+			Nodes: []types.TopologyGraphNode{},
+			Edges: []types.TopologyGraphEdge{},
+		}, nil
+	}
 
 	query := s.db.WithContext(ctx).
 		Table("relations AS r").
@@ -489,7 +580,7 @@ func (s *service) GetTopologyGraph(ctx context.Context, modelUID string, startID
 			r.properties
 		`).
 		Joins("LEFT JOIN association_types AS at ON at.uid = r.association_uid").
-		Where("r.source_id IN ? AND r.target_id IN ?", resourceIDs, resourceIDs)
+		Where("r.source_id IN ? AND r.target_id IN ?", visibleIDs, visibleIDs)
 	if len(associationUIDs) > 0 {
 		query = query.Where("r.association_uid IN ?", associationUIDs)
 	}
@@ -575,6 +666,15 @@ func (s *service) getResourceByModel(ctx context.Context, modelUID string, resou
 	}
 	if resource.ModelUID != modelUID {
 		return nil, NewResourceNotFoundError(resourceID)
+	}
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		bizID, err := s.resolveResourceBusinessID(ctx, s.db, &resource)
+		if err != nil {
+			return nil, err
+		}
+		if bizID != 0 && !scope.CanReadBusiness(bizID) {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to business resource")
+		}
 	}
 	return &resource, nil
 }

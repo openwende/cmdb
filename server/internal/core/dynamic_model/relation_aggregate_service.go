@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/types"
 )
 
@@ -173,7 +174,21 @@ func (s *RelationAggregateService) listCandidateResources(ctx context.Context, m
 	if err := query.Order("id ASC").Find(&items).Error; err != nil {
 		return nil, err
 	}
-	return items, nil
+	scope := auth.EffectiveScope(ctx)
+	if scope.IsUnrestricted() || len(items) == 0 {
+		return items, nil
+	}
+	bizMap, err := s.dynamic.resolveResourceBusinessIDs(ctx, items)
+	if err != nil {
+		return nil, err
+	}
+	visible := make([]types.Resource, 0, len(items))
+	for _, item := range items {
+		if bizID := bizMap[item.ID]; bizID == 0 || scope.CanReadBusiness(bizID) {
+			visible = append(visible, item)
+		}
+	}
+	return visible, nil
 }
 
 func (s *RelationAggregateService) countRelations(ctx context.Context, query string, args ...any) (int64, error) {

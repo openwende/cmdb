@@ -23,6 +23,9 @@ func (h *ServiceCategoryHandler) ListCategories(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的业务ID"})
 		return
 	}
+	if !requireReadBusiness(c, businessID) {
+		return
+	}
 
 	rows, err := h.service.ListCategories(c.Request.Context(), businessID)
 	if err != nil {

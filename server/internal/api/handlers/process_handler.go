@@ -1,14 +1,17 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/openwende/cmdb/server/internal/core/process"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 )
 
 // ProcessHandler 进程管理 HTTP Handler
@@ -29,6 +32,9 @@ func (h *ProcessHandler) CreateProcessTemplate(c *gin.Context) {
 	var req types.CreateProcessTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !requireWriteBusiness(c, req.BusinessID) {
 		return
 	}
 
@@ -55,6 +61,9 @@ func (h *ProcessHandler) GetProcessTemplate(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "进程模板不存在"})
 		return
 	}
+	if !requireReadBusiness(c, template.BusinessID) {
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{"code": 0, "data": template})
 }
@@ -71,6 +80,9 @@ func (h *ProcessHandler) ListProcessTemplates(c *gin.Context) {
 	businessID, err := strconv.ParseUint(businessIDStr, 10, 64)
 	if err != nil || businessID == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 business_id"})
+		return
+	}
+	if !requireReadBusiness(c, businessID) {
 		return
 	}
 
@@ -99,6 +111,9 @@ func (h *ProcessHandler) UpdateProcessTemplate(c *gin.Context) {
 		return
 	}
 
+	if !h.requireProcessTemplateWrite(c, id) {
+		return
+	}
 	var req types.UpdateProcessTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -123,6 +138,9 @@ func (h *ProcessHandler) DeleteProcessTemplate(c *gin.Context) {
 		return
 	}
 
+	if !h.requireProcessTemplateWrite(c, id) {
+		return
+	}
 	if err := h.service.DeleteProcessTemplate(c.Request.Context(), id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -141,9 +159,16 @@ func (h *ProcessHandler) CreateProcess(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if !h.requireProcessTemplateWrite(c, req.ProcessTemplateID) {
+		return
+	}
 
 	proc, err := h.service.CreateProcess(c.Request.Context(), &req)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -163,6 +188,9 @@ func (h *ProcessHandler) GetProcess(c *gin.Context) {
 	proc, err := h.service.GetProcess(c.Request.Context(), id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "进程不存在"})
+		return
+	}
+	if !requireReadBusiness(c, proc.BusinessID) {
 		return
 	}
 
@@ -186,7 +214,26 @@ func (h *ProcessHandler) ListProcesses(c *gin.Context) {
 
 	if bizID := c.Query("business_id"); bizID != "" {
 		if id, err := strconv.ParseUint(bizID, 10, 64); err == nil {
+			if !requireReadBusiness(c, id) {
+				return
+			}
 			params.BusinessID = &id
+		}
+	} else if scope := requestScope(c); !scope.IsUnrestricted() {
+		allowed := scope.AllowedBusinessIDs()
+		if len(allowed) == 0 {
+			c.JSON(http.StatusOK, gin.H{
+				"code": 0,
+				"data": gin.H{
+					"items": []types.Process{},
+					"pagination": gin.H{
+						"page":      params.Page,
+						"page_size": params.PageSize,
+						"total":     0,
+					},
+				},
+			})
+			return
 		}
 	}
 	if modID := c.Query("module_id"); modID != "" {
@@ -233,6 +280,9 @@ func (h *ProcessHandler) UpdateProcess(c *gin.Context) {
 		return
 	}
 
+	if !h.requireProcessWrite(c, id) {
+		return
+	}
 	var req types.UpdateProcessRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -257,6 +307,9 @@ func (h *ProcessHandler) DeleteProcess(c *gin.Context) {
 		return
 	}
 
+	if !h.requireProcessWrite(c, id) {
+		return
+	}
 	if err := h.service.DeleteProcess(c.Request.Context(), id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -273,9 +326,16 @@ func (h *ProcessHandler) BatchCreateProcesses(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if !h.requireProcessTemplateWrite(c, req.ProcessTemplateID) {
+		return
+	}
 
 	result, err := h.service.BatchCreateProcesses(c.Request.Context(), &req)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -294,6 +354,10 @@ func (h *ProcessHandler) ListHostProcessesWithStatus(c *gin.Context) {
 
 	processes, err := h.service.ListProcessesWithStatus(c.Request.Context(), hostID)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -312,6 +376,14 @@ func (h *ProcessHandler) GetModuleProcessSummary(c *gin.Context) {
 
 	summary, err := h.service.GetModuleProcessSummary(c.Request.Context(), moduleID)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "模块不存在"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -328,6 +400,9 @@ func (h *ProcessHandler) UpdateProcessStatus(c *gin.Context) {
 		return
 	}
 
+	if !h.requireProcessWrite(c, id) {
+		return
+	}
 	var status types.ProcessStatus
 	if err := c.ShouldBindJSON(&status); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -341,4 +416,28 @@ func (h *ProcessHandler) UpdateProcessStatus(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"code": 0, "message": "状态更新成功"})
+}
+
+func (h *ProcessHandler) requireProcessTemplateWrite(c *gin.Context, id uint64) bool {
+	if requestScope(c).IsUnrestricted() {
+		return true
+	}
+	tmpl, err := h.service.GetProcessTemplate(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "进程模板不存在"})
+		return false
+	}
+	return requireWriteBusiness(c, tmpl.BusinessID)
+}
+
+func (h *ProcessHandler) requireProcessWrite(c *gin.Context, id uint64) bool {
+	if requestScope(c).IsUnrestricted() {
+		return true
+	}
+	proc, err := h.service.GetProcess(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "进程不存在"})
+		return false
+	}
+	return requireWriteBusiness(c, proc.BusinessID)
 }

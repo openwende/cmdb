@@ -9,8 +9,11 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/core/dynamic_model"
+	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 	"gorm.io/gorm"
 )
 
@@ -36,23 +39,62 @@ func NewAggregateService(db *gorm.DB, dynamicModelService dynamic_model.Service)
 // 按模型显示名(dynamic_models.name，回退 uid)分组。
 func (s *AggregateService) InstanceStatistics(ctx context.Context) (*types.InstanceStatistics, error) {
 	out := &types.InstanceStatistics{ByModel: []types.HostStatBucket{}}
-	const sql = `
-		SELECT COALESCE(NULLIF(m.name, ''), sub.uid) AS name, sub.cnt AS count
-		FROM (
-			SELECT model_name AS uid, COUNT(*) AS cnt
-			FROM mainline_instances
-			WHERE deleted_at IS NULL AND model_name <> 'business'
-			GROUP BY model_name
-			UNION ALL
-			SELECT model_uid AS uid, COUNT(*) AS cnt
-			FROM resources
-			WHERE deleted_at IS NULL
-			GROUP BY model_uid
-		) sub
-		LEFT JOIN dynamic_models m ON m.uid = sub.uid
-		ORDER BY count DESC`
-	if err := s.db.WithContext(ctx).Raw(sql).Scan(&out.ByModel).Error; err != nil {
-		return nil, err
+	scope := auth.EffectiveScope(ctx)
+	if scope.IsUnrestricted() {
+		const sql = `
+			SELECT COALESCE(NULLIF(m.name, ''), sub.uid) AS name, sub.cnt AS count
+			FROM (
+				SELECT model_name AS uid, COUNT(*) AS cnt
+				FROM mainline_instances
+				WHERE deleted_at IS NULL AND model_name <> 'business'
+				GROUP BY model_name
+				UNION ALL
+				SELECT model_uid AS uid, COUNT(*) AS cnt
+				FROM resources
+				WHERE deleted_at IS NULL
+				GROUP BY model_uid
+			) sub
+			LEFT JOIN dynamic_models m ON m.uid = sub.uid
+			ORDER BY count DESC`
+		if err := s.db.WithContext(ctx).Raw(sql).Scan(&out.ByModel).Error; err != nil {
+			return nil, err
+		}
+	} else {
+		allowed := scope.AllowedBusinessIDs()
+		if len(allowed) == 0 {
+			const sql = `
+				SELECT COALESCE(NULLIF(m.name, ''), sub.uid) AS name, sub.cnt AS count
+				FROM (
+					SELECT model_uid AS uid, COUNT(*) AS cnt
+					FROM resources
+					WHERE deleted_at IS NULL AND business_id IS NULL
+					GROUP BY model_uid
+				) sub
+				LEFT JOIN dynamic_models m ON m.uid = sub.uid
+				ORDER BY count DESC`
+			if err := s.db.WithContext(ctx).Raw(sql).Scan(&out.ByModel).Error; err != nil {
+				return nil, err
+			}
+		} else {
+			const sql = `
+				SELECT COALESCE(NULLIF(m.name, ''), sub.uid) AS name, sub.cnt AS count
+				FROM (
+					SELECT model_name AS uid, COUNT(*) AS cnt
+					FROM mainline_instances
+					WHERE deleted_at IS NULL AND model_name <> 'business' AND business_id IN ?
+					GROUP BY model_name
+					UNION ALL
+					SELECT model_uid AS uid, COUNT(*) AS cnt
+					FROM resources
+					WHERE deleted_at IS NULL AND (business_id IS NULL OR business_id IN ?)
+					GROUP BY model_uid
+				) sub
+				LEFT JOIN dynamic_models m ON m.uid = sub.uid
+				ORDER BY count DESC`
+			if err := s.db.WithContext(ctx).Raw(sql, allowed, allowed).Scan(&out.ByModel).Error; err != nil {
+				return nil, err
+			}
+		}
 	}
 	if out.ByModel == nil {
 		out.ByModel = []types.HostStatBucket{}
@@ -167,6 +209,9 @@ func (s *AggregateService) getMainlineAggregateInstance(ctx context.Context, mod
 		}
 		return nil, err
 	}
+	if !auth.EffectiveScope(ctx).CanReadBusiness(node.BusinessID) {
+		return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to business")
+	}
 
 	properties := map[string]any{
 		"name": node.Name,
@@ -209,6 +254,15 @@ func (s *AggregateService) getHostAggregateInstance(ctx context.Context, hostID 
 		}
 		return nil, err
 	}
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		placements, placeErr := storage.ListHostPlacements(ctx, s.db, []uuid.UUID{parsedHostID})
+		if placeErr != nil {
+			return nil, placeErr
+		}
+		if !scope.CanReadHostPlacements(placements[parsedHostID]) {
+			return nil, apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no access to host")
+		}
+	}
 
 	topologyBound, businessIDs, moduleIDs, err := s.loadHostBindingContext(ctx, parsedHostID)
 	if err != nil {
@@ -240,6 +294,13 @@ func (s *AggregateService) getHostAggregateInstance(ctx context.Context, hostID 
 
 func (s *AggregateService) listMainlineAggregateInstances(ctx context.Context, modelUID string, page, pageSize int) ([]types.AggregateInstanceView, int64, error) {
 	query := s.db.WithContext(ctx).Model(&types.MainlineInstance{}).Where("model_name = ?", modelUID)
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		allowed := scope.AllowedBusinessIDs()
+		if len(allowed) == 0 {
+			return []types.AggregateInstanceView{}, 0, nil
+		}
+		query = query.Where("business_id IN ?", allowed)
+	}
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -285,6 +346,28 @@ func (s *AggregateService) listMainlineAggregateInstances(ctx context.Context, m
 
 func (s *AggregateService) listHostAggregateInstances(ctx context.Context, page, pageSize int) ([]types.AggregateInstanceView, int64, error) {
 	query := s.db.WithContext(ctx).Model(&types.Host{}).Where("deleted_at IS NULL")
+	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
+		allowed := scope.AllowedBusinessIDs()
+		if len(allowed) == 0 && !scope.CanAccessPool() {
+			return []types.AggregateInstanceView{}, 0, nil
+		}
+		if scope.CanAccessPool() && len(allowed) > 0 {
+			query = query.Where(
+				"(EXISTS (SELECT 1 FROM host_node_memberships hnm_s WHERE hnm_s.host_id = hosts.id AND hnm_s.node_kind = ? AND hnm_s.business_id IN ?) OR EXISTS (SELECT 1 FROM host_node_memberships hnm_p WHERE hnm_p.host_id = hosts.id AND hnm_p.node_kind = ?) OR NOT EXISTS (SELECT 1 FROM host_node_memberships hnm_a WHERE hnm_a.host_id = hosts.id))",
+				types.NodeKindBizModule, allowed, types.NodeKindPoolDirectory,
+			)
+		} else if len(allowed) > 0 {
+			query = query.Where(
+				"EXISTS (SELECT 1 FROM host_node_memberships hnm_s WHERE hnm_s.host_id = hosts.id AND hnm_s.node_kind = ? AND hnm_s.business_id IN ?)",
+				types.NodeKindBizModule, allowed,
+			)
+		} else {
+			query = query.Where(
+				"(EXISTS (SELECT 1 FROM host_node_memberships hnm_p WHERE hnm_p.host_id = hosts.id AND hnm_p.node_kind = ?) OR NOT EXISTS (SELECT 1 FROM host_node_memberships hnm_a WHERE hnm_a.host_id = hosts.id))",
+				types.NodeKindPoolDirectory,
+			)
+		}
+	}
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {

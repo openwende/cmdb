@@ -30,6 +30,9 @@ func (h *ServiceTemplateHandler) CreateServiceTemplate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if !requireWriteBusiness(c, req.BusinessID) {
+		return
+	}
 
 	createdBy := requestOperator(c)
 
@@ -56,6 +59,9 @@ func (h *ServiceTemplateHandler) GetServiceTemplate(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "服务模板不存在"})
 		return
 	}
+	if !requireReadBusiness(c, template.BusinessID) {
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{"code": 0, "data": template})
 }
@@ -72,6 +78,9 @@ func (h *ServiceTemplateHandler) ListServiceTemplates(c *gin.Context) {
 	businessID, err := strconv.ParseUint(businessIDStr, 10, 64)
 	if err != nil || businessID == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 business_id"})
+		return
+	}
+	if !requireReadBusiness(c, businessID) {
 		return
 	}
 
@@ -93,6 +102,9 @@ func (h *ServiceTemplateHandler) UpdateServiceTemplate(c *gin.Context) {
 		return
 	}
 
+	if !h.requireServiceTemplateWrite(c, id) {
+		return
+	}
 	var req types.UpdateServiceTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -119,6 +131,9 @@ func (h *ServiceTemplateHandler) DeleteServiceTemplate(c *gin.Context) {
 		return
 	}
 
+	if !h.requireServiceTemplateWrite(c, id) {
+		return
+	}
 	if err := h.service.DeleteServiceTemplate(c.Request.Context(), id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -136,6 +151,9 @@ func (h *ServiceTemplateHandler) AddProcessTemplate(c *gin.Context) {
 		return
 	}
 
+	if !h.requireServiceTemplateWrite(c, id) {
+		return
+	}
 	var req types.AddProcessToServiceTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -165,6 +183,9 @@ func (h *ServiceTemplateHandler) RemoveProcessTemplate(c *gin.Context) {
 		return
 	}
 
+	if !h.requireServiceTemplateWrite(c, id) {
+		return
+	}
 	if err := h.service.RemoveProcessTemplate(c.Request.Context(), id, ptID); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -182,6 +203,9 @@ func (h *ServiceTemplateHandler) CreateModuleFromTemplate(c *gin.Context) {
 		return
 	}
 
+	if !h.requireServiceTemplateWrite(c, id) {
+		return
+	}
 	var req types.CreateModuleFromTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -206,6 +230,9 @@ func (h *ServiceTemplateHandler) SyncModules(c *gin.Context) {
 		return
 	}
 
+	if !h.requireServiceTemplateWrite(c, id) {
+		return
+	}
 	var req types.SyncModulesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -229,6 +256,9 @@ func (h *ServiceTemplateHandler) CreateSetTemplate(c *gin.Context) {
 	var req types.CreateSetTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !requireWriteBusiness(c, req.BusinessID) {
 		return
 	}
 
@@ -257,6 +287,9 @@ func (h *ServiceTemplateHandler) GetSetTemplate(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "集群模板不存在"})
 		return
 	}
+	if !requireReadBusiness(c, template.BusinessID) {
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{"code": 0, "data": template})
 }
@@ -273,6 +306,9 @@ func (h *ServiceTemplateHandler) ListSetTemplates(c *gin.Context) {
 	businessID, err := strconv.ParseUint(businessIDStr, 10, 64)
 	if err != nil || businessID == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的 business_id"})
+		return
+	}
+	if !requireReadBusiness(c, businessID) {
 		return
 	}
 
@@ -294,6 +330,9 @@ func (h *ServiceTemplateHandler) DeleteSetTemplate(c *gin.Context) {
 		return
 	}
 
+	if !h.requireSetTemplateWrite(c, id) {
+		return
+	}
 	if err := h.service.DeleteSetTemplate(c.Request.Context(), id); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -311,6 +350,9 @@ func (h *ServiceTemplateHandler) CreateSetFromTemplate(c *gin.Context) {
 		return
 	}
 
+	if !h.requireSetTemplateWrite(c, id) {
+		return
+	}
 	var req types.CreateSetFromTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -324,4 +366,28 @@ func (h *ServiceTemplateHandler) CreateSetFromTemplate(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, gin.H{"code": 0, "data": set})
+}
+
+func (h *ServiceTemplateHandler) requireServiceTemplateWrite(c *gin.Context, id uint64) bool {
+	if requestScope(c).IsUnrestricted() {
+		return true
+	}
+	tmpl, err := h.service.GetServiceTemplate(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "服务模板不存在"})
+		return false
+	}
+	return requireWriteBusiness(c, tmpl.BusinessID)
+}
+
+func (h *ServiceTemplateHandler) requireSetTemplateWrite(c *gin.Context, id uint64) bool {
+	if requestScope(c).IsUnrestricted() {
+		return true
+	}
+	tmpl, err := h.service.GetSetTemplate(c.Request.Context(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "集群模板不存在"})
+		return false
+	}
+	return requireWriteBusiness(c, tmpl.BusinessID)
 }

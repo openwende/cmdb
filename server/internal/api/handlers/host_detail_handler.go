@@ -44,5 +44,9 @@ func (h *HostDetailHandler) GetHostByDisplayID(c *gin.Context) {
 		c.JSON(apperrors.HTTPStatus(notFound), apperrors.NewErrorResponse(notFound, ""))
 		return
 	}
+	if !requestScope(c).CanReadHostPlacements(detail.Placements) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: no access to host"})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "data": detail})
 }

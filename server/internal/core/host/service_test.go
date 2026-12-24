@@ -92,6 +92,10 @@ func (m *MockHostRepository) HostStatistics(ctx context.Context) (*types.HostSta
 	return &types.HostStatistics{}, nil
 }
 
+func (m *MockHostRepository) GetHostPlacements(ctx context.Context, hostIDs []uuid.UUID) (map[uuid.UUID][]types.HostPlacement, error) {
+	return map[uuid.UUID][]types.HostPlacement{}, nil
+}
+
 // MockCloudAreaRepository 云区域仓库的 Mock
 type MockCloudAreaRepository struct {
 	mock.Mock

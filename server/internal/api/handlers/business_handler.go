@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,12 +14,21 @@ import (
 	"github.com/openwende/cmdb/server/pkg/apperrors"
 )
 
+type BusinessGrantFunc func(ctx context.Context, userID uuid.UUID, businessID uint64) error
+
 type BusinessHandler struct {
-	service business.Service
+	service      business.Service
+	grantCreator BusinessGrantFunc
 }
 
 func NewBusinessHandler(service business.Service) *BusinessHandler {
 	return &BusinessHandler{service: service}
+}
+
+// SetBusinessGrantFunc registers a hook to grant a non-admin creator access to
+// a business they just created so it immediately appears in their scope.
+func (h *BusinessHandler) SetBusinessGrantFunc(fn BusinessGrantFunc) {
+	h.grantCreator = fn
 }
 
 // SetTopologyInitializer wires the topology initializer into the business service.
@@ -51,16 +61,22 @@ func (h *BusinessHandler) CreateBusiness(c *gin.Context) {
 		return
 	}
 
-	business, err := h.service.CreateBusiness(c.Request.Context(), &req)
+	created, err := h.service.CreateBusiness(c.Request.Context(), &req)
 	if err != nil {
 		status := apperrors.HTTPStatus(err)
 		c.JSON(status, apperrors.NewErrorResponse(err, ""))
 		return
 	}
 
+	if scope := requestScope(c); !scope.IsUnrestricted() && h.grantCreator != nil {
+		if uid := currentUserID(c); uid != nil {
+			_ = h.grantCreator(c.Request.Context(), *uid, created.ID)
+		}
+	}
+
 	c.JSON(http.StatusCreated, gin.H{
 		"success": true,
-		"data":    business,
+		"data":    created,
 		"message": "Business created successfully",
 	})
 }
@@ -107,6 +123,9 @@ func (h *BusinessHandler) GetBusiness(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid business ID format"})
 		return
 	}
+	if !requireReadBusiness(c, businessID) {
+		return
+	}
 
 	tenantID := types.SystemTenantID
 
@@ -133,6 +152,9 @@ func (h *BusinessHandler) UpdateBusiness(c *gin.Context) {
 	businessID, err := strconv.ParseUint(id, 10, 64)
 	if err != nil || businessID == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid business ID format"})
+		return
+	}
+	if !requireWriteBusiness(c, businessID) {
 		return
 	}
 
@@ -175,6 +197,9 @@ func (h *BusinessHandler) DeleteBusiness(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid business ID format"})
 		return
 	}
+	if !requireWriteBusiness(c, businessID) {
+		return
+	}
 
 	tenantID := types.SystemTenantID
 
@@ -205,6 +230,9 @@ func (h *BusinessHandler) CreateBusinessSet(c *gin.Context) {
 	}
 	if req.BusinessID == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "BusinessID is required"})
+		return
+	}
+	if !requireWriteBusiness(c, req.BusinessID) {
 		return
 	}
 
@@ -240,6 +268,9 @@ func (h *BusinessHandler) GetBusinessSet(c *gin.Context) {
 	if err != nil {
 		status := apperrors.HTTPStatus(err)
 		c.JSON(status, apperrors.NewErrorResponse(err, ""))
+		return
+	}
+	if !h.requireBusinessSetAccess(c, businessSet.ID, false) {
 		return
 	}
 
@@ -285,8 +316,12 @@ func (h *BusinessHandler) UpdateBusinessSet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Business set ID is required"})
 		return
 	}
-	if _, err := uuid.Parse(id); err != nil {
+	businessSetUUID, err := uuid.Parse(id)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid business set ID format"})
+		return
+	}
+	if !h.requireBusinessSetAccess(c, businessSetUUID, true) {
 		return
 	}
 
@@ -324,14 +359,18 @@ func (h *BusinessHandler) DeleteBusinessSet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Business set ID is required"})
 		return
 	}
-	if _, err := uuid.Parse(id); err != nil {
+	businessSetUUID, err := uuid.Parse(id)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid business set ID format"})
+		return
+	}
+	if !h.requireBusinessSetAccess(c, businessSetUUID, true) {
 		return
 	}
 
 	tenantID := types.SystemTenantID
 
-	err := h.service.DeleteBusinessSet(c.Request.Context(), tenantID, id)
+	err = h.service.DeleteBusinessSet(c.Request.Context(), tenantID, id)
 	if err != nil {
 		status := apperrors.HTTPStatus(err)
 		c.JSON(status, apperrors.NewErrorResponse(err, ""))
@@ -365,6 +404,9 @@ func (h *BusinessHandler) AddBusinessToSet(c *gin.Context) {
 
 	if req.BusinessID == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Business ID is required"})
+		return
+	}
+	if !h.requireBusinessSetAccess(c, businessSetUUID, true) || !requireWriteBusiness(c, req.BusinessID) {
 		return
 	}
 
@@ -406,6 +448,9 @@ func (h *BusinessHandler) RemoveBusinessFromSet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid business ID format"})
 		return
 	}
+	if !h.requireBusinessSetAccess(c, businessSetUUID, true) || !requireWriteBusiness(c, bizID) {
+		return
+	}
 
 	err = h.service.RemoveBusinessFromSet(c.Request.Context(), businessSetUUID, bizID)
 	if err != nil {
@@ -441,6 +486,21 @@ func (h *BusinessHandler) ListBusinessSetMembers(c *gin.Context) {
 		return
 	}
 
+	scope := requestScope(c)
+	if !scope.IsUnrestricted() {
+		filtered := make([]uint64, 0, len(members))
+		for _, bizID := range members {
+			if scope.CanReadBusiness(bizID) {
+				filtered = append(filtered, bizID)
+			}
+		}
+		if len(filtered) == 0 && len(members) > 0 {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: no access to business set"})
+			return
+		}
+		members = filtered
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
@@ -448,4 +508,28 @@ func (h *BusinessHandler) ListBusinessSetMembers(c *gin.Context) {
 			"count":        len(members),
 		},
 	})
+}
+
+func (h *BusinessHandler) requireBusinessSetAccess(c *gin.Context, setID uuid.UUID, write bool) bool {
+	scope := requestScope(c)
+	if scope.IsUnrestricted() {
+		return true
+	}
+	members, err := h.service.ListBusinessSetMembers(c.Request.Context(), setID)
+	if err != nil {
+		status := apperrors.HTTPStatus(err)
+		c.JSON(status, apperrors.NewErrorResponse(err, ""))
+		return false
+	}
+	for _, bizID := range members {
+		if write {
+			if scope.CanWriteBusiness(bizID) {
+				return true
+			}
+		} else if scope.CanReadBusiness(bizID) {
+			return true
+		}
+	}
+	c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: no access to business set"})
+	return false
 }

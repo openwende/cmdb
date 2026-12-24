@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/openwende/cmdb/server/internal/core/dynamic_model"
 	"github.com/openwende/cmdb/server/internal/types"
+	"github.com/openwende/cmdb/server/pkg/apperrors"
 	"gorm.io/gorm"
 )
 
@@ -756,6 +757,8 @@ func (h *DynamicModelHandler) GetInstanceRelationCapabilities(c *gin.Context) {
 	data, err := h.relationService.GetInstanceRelationCapabilities(c.Request.Context(), modelUID, resourceID)
 	if err != nil {
 		switch {
+		case apperrors.Is(err, apperrors.ErrForbidden):
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		case isDynamicResourceNotFound(err):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		default:
@@ -771,6 +774,8 @@ func (h *DynamicModelHandler) GetAggregateInstanceRelationCapabilities(c *gin.Co
 	data, err := h.relationService.GetInstanceRelationCapabilitiesByKey(c.Request.Context(), c.Param("instanceKey"))
 	if err != nil {
 		switch {
+		case apperrors.Is(err, apperrors.ErrForbidden):
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		case errors.Is(err, dynamic_model.ErrInvalidRelationInstanceKey):
 			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的实例标识"})
 		case isDynamicResourceNotFound(err):
@@ -807,6 +812,9 @@ func (h *DynamicModelHandler) GetFormSchema(c *gin.Context) {
 			return
 		}
 		businessID = parsed
+		if businessID > 0 && !requireReadBusiness(c, businessID) {
+			return
+		}
 	}
 
 	data, err := h.schemaService.GetFormSchema(
@@ -865,6 +873,10 @@ func (h *DynamicModelHandler) UpsertInstance(c *gin.Context) {
 		auditCtx,
 	)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		// 处理特定错误
 		switch e := err.(type) {
 		case *dynamic_model.ValidationError:
@@ -907,6 +919,10 @@ func (h *DynamicModelHandler) GetInstance(c *gin.Context) {
 
 	resource, err := h.service.GetInstanceView(c.Request.Context(), modelUID, resourceID)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		if _, ok := err.(*dynamic_model.ResourceNotFoundError); ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
@@ -947,6 +963,10 @@ func (h *DynamicModelHandler) ListInstances(c *gin.Context) {
 
 	resources, total, err := h.service.ListInstances(c.Request.Context(), modelUID, filters, page, pageSize)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -981,6 +1001,10 @@ func (h *DynamicModelHandler) DeleteInstance(c *gin.Context) {
 	}
 
 	if err := h.service.DeleteInstance(c.Request.Context(), resourceID, auditCtx); err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		if _, ok := err.(*dynamic_model.ResourceNotFoundError); ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
@@ -1014,6 +1038,10 @@ func (h *DynamicModelHandler) CreateRelation(c *gin.Context) {
 	}
 
 	if err := h.service.CreateRelation(c.Request.Context(), req.SourceID, req.TargetID, req.AssociationUID); err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		switch e := err.(type) {
 		case *dynamic_model.ResourceNotFoundError:
 			c.JSON(http.StatusNotFound, gin.H{"error": e.Error()})
@@ -1055,6 +1083,10 @@ func (h *DynamicModelHandler) ListRelations(c *gin.Context) {
 
 	relations, err := h.service.ListInstanceRelations(c.Request.Context(), modelUID, resourceID, direction, associationUID)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		if _, ok := err.(*dynamic_model.ResourceNotFoundError); ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
@@ -1081,6 +1113,10 @@ func (h *DynamicModelHandler) DeleteRelation(c *gin.Context) {
 	}
 
 	if err := h.service.DeleteRelation(c.Request.Context(), relationID); err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -1114,6 +1150,10 @@ func (h *DynamicModelHandler) GetTopology(c *gin.Context) {
 
 	graph, err := h.service.GetTopologyGraph(c.Request.Context(), modelUID, startID, maxDepth, associationUIDs, reverse)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		if _, ok := err.(*dynamic_model.ResourceNotFoundError); ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
@@ -1152,6 +1192,10 @@ func (h *DynamicModelHandler) GetResourceHistory(c *gin.Context) {
 
 	histories, total, err := h.service.GetResourceHistoryView(c.Request.Context(), modelUID, resourceID, page, pageSize)
 	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+			return
+		}
 		if _, ok := err.(*dynamic_model.ResourceNotFoundError); ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return

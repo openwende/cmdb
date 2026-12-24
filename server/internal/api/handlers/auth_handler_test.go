@@ -375,3 +375,108 @@ func TestAuthListUserOptionsAllowsAuthenticatedAndExcludesDisabled(t *testing.T)
 		require.NotEqual(t, "disabled_user", item.Username)
 	}
 }
+
+func TestAuthCreateUpdateUserBusinessScopes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, middleware := newTestAuthStack(t)
+
+	router := gin.New()
+	router.POST("/api/v1/auth/login", handler.Login)
+	protected := router.Group("/api/v1")
+	protected.Use(middleware.RequireAuthenticated())
+	protected.GET("/auth/me", handler.Me)
+
+	adminAPI := router.Group("/api/v1/auth/users")
+	adminAPI.Use(middleware.RequireAdmin())
+	adminAPI.GET("", handler.ListUsers)
+	adminAPI.POST("", handler.CreateUser)
+	adminAPI.PUT("/:id", handler.UpdateUser)
+
+	adminID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	adminToken, err := middleware.Manager().IssueToken(adminID, "admin", []string{types.AuthRoleAdmin})
+	require.NoError(t, err)
+
+	// 1. Create scoped editor with duplicate & unsorted business IDs
+	createBody, err := json.Marshal(types.AuthCreateUserRequest{
+		Username:    "biz_ops",
+		DisplayName: "Biz Ops",
+		Password:    "bizops123456",
+		Role:        types.AuthRoleEditor,
+		BusinessIDs: []uint64{200, 100, 200},
+	})
+	require.NoError(t, err)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/users", bytes.NewReader(createBody))
+	createReq.Header.Set("Authorization", "Bearer "+adminToken)
+	createReq.Header.Set("Content-Type", "application/json")
+	createRec := httptest.NewRecorder()
+	router.ServeHTTP(createRec, createReq)
+	require.Equal(t, http.StatusCreated, createRec.Code, createRec.Body.String())
+
+	var created types.AuthManagedUser
+	require.NoError(t, json.Unmarshal(createRec.Body.Bytes(), &created))
+	require.Equal(t, []uint64{100, 200}, created.BusinessIDs)
+
+	// 2. Login and /auth/me both return assigned business_ids
+	loginBody, err := json.Marshal(types.AuthLoginRequest{
+		Username: "biz_ops",
+		Password: "bizops123456",
+	})
+	require.NoError(t, err)
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(loginBody))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginRec := httptest.NewRecorder()
+	router.ServeHTTP(loginRec, loginReq)
+	require.Equal(t, http.StatusOK, loginRec.Code)
+
+	var loginResp types.AuthLoginResponse
+	require.NoError(t, json.Unmarshal(loginRec.Body.Bytes(), &loginResp))
+	require.Equal(t, []uint64{100, 200}, loginResp.User.BusinessIDs)
+
+	meReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	meReq.Header.Set("Authorization", "Bearer "+loginResp.AccessToken)
+	meRec := httptest.NewRecorder()
+	router.ServeHTTP(meRec, meReq)
+	require.Equal(t, http.StatusOK, meRec.Code)
+
+	var meResp types.AuthUserProfile
+	require.NoError(t, json.Unmarshal(meRec.Body.Bytes(), &meResp))
+	require.Equal(t, []uint64{100, 200}, meResp.BusinessIDs)
+
+	// 3. Update business_ids to [200]
+	updateBody, err := json.Marshal(types.AuthUpdateUserRequest{
+		DisplayName: "Biz Ops Updated",
+		Status:      types.AuthUserStatusActive,
+		Role:        types.AuthRoleViewer,
+		BusinessIDs: []uint64{200},
+	})
+	require.NoError(t, err)
+	updateReq := httptest.NewRequest(http.MethodPut, "/api/v1/auth/users/"+created.ID.String(), bytes.NewReader(updateBody))
+	updateReq.Header.Set("Authorization", "Bearer "+adminToken)
+	updateReq.Header.Set("Content-Type", "application/json")
+	updateRec := httptest.NewRecorder()
+	router.ServeHTTP(updateRec, updateReq)
+	require.Equal(t, http.StatusOK, updateRec.Code, updateRec.Body.String())
+
+	var updated types.AuthManagedUser
+	require.NoError(t, json.Unmarshal(updateRec.Body.Bytes(), &updated))
+	require.Equal(t, []uint64{200}, updated.BusinessIDs)
+
+	// 4. Promoting to admin clears explicit business_ids bindings
+	promoteBody, err := json.Marshal(types.AuthUpdateUserRequest{
+		DisplayName: "Biz Ops Admin",
+		Status:      types.AuthUserStatusActive,
+		Role:        types.AuthRoleAdmin,
+	})
+	require.NoError(t, err)
+	promoteReq := httptest.NewRequest(http.MethodPut, "/api/v1/auth/users/"+created.ID.String(), bytes.NewReader(promoteBody))
+	promoteReq.Header.Set("Authorization", "Bearer "+adminToken)
+	promoteReq.Header.Set("Content-Type", "application/json")
+	promoteRec := httptest.NewRecorder()
+	router.ServeHTTP(promoteRec, promoteReq)
+	require.Equal(t, http.StatusOK, promoteRec.Code, promoteRec.Body.String())
+
+	var promoted types.AuthManagedUser
+	require.NoError(t, json.Unmarshal(promoteRec.Body.Bytes(), &promoted))
+	require.Equal(t, types.AuthRoleAdmin, promoted.Role)
+	require.Empty(t, promoted.BusinessIDs)
+}

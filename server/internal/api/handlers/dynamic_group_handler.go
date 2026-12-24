@@ -38,7 +38,7 @@ type DynamicGroupPreviewRequest struct {
 
 func (h *DynamicGroupHandler) List(c *gin.Context) {
 	businessID, ok := parseBusinessID(c)
-	if !ok {
+	if !ok || !requireReadBusiness(c, businessID) {
 		return
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
@@ -70,7 +70,7 @@ func (h *DynamicGroupHandler) List(c *gin.Context) {
 
 func (h *DynamicGroupHandler) Get(c *gin.Context) {
 	businessID, ok := parseBusinessID(c)
-	if !ok {
+	if !ok || !requireReadBusiness(c, businessID) {
 		return
 	}
 	groupID, err := uuid.Parse(c.Param("group_id"))
@@ -92,7 +92,7 @@ func (h *DynamicGroupHandler) Get(c *gin.Context) {
 
 func (h *DynamicGroupHandler) Create(c *gin.Context) {
 	businessID, ok := parseBusinessID(c)
-	if !ok {
+	if !ok || !requireWriteBusiness(c, businessID) {
 		return
 	}
 	var req DynamicGroupUpsertRequest
@@ -116,7 +116,7 @@ func (h *DynamicGroupHandler) Create(c *gin.Context) {
 
 func (h *DynamicGroupHandler) Update(c *gin.Context) {
 	businessID, ok := parseBusinessID(c)
-	if !ok {
+	if !ok || !requireWriteBusiness(c, businessID) {
 		return
 	}
 	groupID, err := uuid.Parse(c.Param("group_id"))
@@ -149,7 +149,7 @@ func (h *DynamicGroupHandler) Update(c *gin.Context) {
 
 func (h *DynamicGroupHandler) Delete(c *gin.Context) {
 	businessID, ok := parseBusinessID(c)
-	if !ok {
+	if !ok || !requireWriteBusiness(c, businessID) {
 		return
 	}
 	groupID, err := uuid.Parse(c.Param("group_id"))
@@ -169,7 +169,8 @@ func (h *DynamicGroupHandler) Delete(c *gin.Context) {
 }
 
 func (h *DynamicGroupHandler) Meta(c *gin.Context) {
-	if _, ok := parseBusinessID(c); !ok {
+	businessID, ok := parseBusinessID(c)
+	if !ok || !requireReadBusiness(c, businessID) {
 		return
 	}
 	data, err := h.service.GetMeta(c.Request.Context())
@@ -182,7 +183,7 @@ func (h *DynamicGroupHandler) Meta(c *gin.Context) {
 
 func (h *DynamicGroupHandler) Preview(c *gin.Context) {
 	businessID, ok := parseBusinessID(c)
-	if !ok {
+	if !ok || !requireReadBusiness(c, businessID) {
 		return
 	}
 	var req DynamicGroupPreviewRequest

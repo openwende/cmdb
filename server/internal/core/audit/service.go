@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
 )
@@ -59,6 +60,12 @@ func (s *Service) Query(ctx context.Context, req *QueryRequest) (*QueryResult, e
 	params, err := buildParams(req)
 	if err != nil {
 		return nil, err
+	}
+
+	scope := auth.EffectiveScope(ctx)
+	if !scope.IsUnrestricted() {
+		params.RestrictBusinesses = true
+		params.AllowedBusinessIDs = scope.AllowedBusinessIDs()
 	}
 
 	rows, total, err := s.repo.ListAuditLogs(ctx, params)

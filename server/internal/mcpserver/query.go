@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/openwende/cmdb/server/internal/auth"
 	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
 )
@@ -121,10 +122,18 @@ type ModuleRef struct {
 
 // SearchBusinesses 按名称、英文标识或模块名模糊查业务；keyword 为空时列出全部。
 func (q *Query) SearchBusinesses(ctx context.Context, keyword string, limit int) ([]BusinessSummary, error) {
+	scope := auth.EffectiveScope(ctx)
 	tx := q.db.WithContext(ctx).Table("businesses b").
 		Select(`b.id AS business_id, b.name, b.identifier, b.lifecycle,
 			(SELECT COUNT(DISTINCT m.host_id) FROM host_node_memberships m WHERE m.business_id = b.id) AS host_count`).
 		Where("b.deleted_at IS NULL")
+	if !scope.IsUnrestricted() {
+		allowed := scope.AllowedBusinessIDs()
+		if len(allowed) == 0 {
+			return []BusinessSummary{}, nil
+		}
+		tx = tx.Where("b.id IN ?", allowed)
+	}
 	if kw := strings.TrimSpace(keyword); kw != "" {
 		like := "%" + kw + "%"
 		tx = tx.Where(`b.name LIKE ? OR b.identifier LIKE ? OR EXISTS (
@@ -222,6 +231,9 @@ type BusinessTopology struct {
 
 // GetBusinessTopology 返回业务的集群/模块树及各模块主机数。
 func (q *Query) GetBusinessTopology(ctx context.Context, businessID uint64) (*BusinessTopology, error) {
+	if !auth.EffectiveScope(ctx).CanReadBusiness(businessID) {
+		return nil, fmt.Errorf("业务 %d %w", businessID, ErrNotFound)
+	}
 	var biz struct {
 		ID   uint64
 		Name string
@@ -327,9 +339,49 @@ func (q *Query) hostColumns() string {
 
 // SearchHosts 按条件搜主机，返回总数与前 Limit 条。
 func (q *Query) SearchHosts(ctx context.Context, f HostFilter) (int64, []HostSummary, error) {
+	scope := auth.EffectiveScope(ctx)
+	if !scope.IsUnrestricted() {
+		if f.BusinessID != 0 && !scope.CanReadBusiness(f.BusinessID) {
+			return 0, []HostSummary{}, nil
+		}
+		if (f.Location == "pool" || f.DirectoryID != 0) && !scope.CanAccessPool() {
+			return 0, []HostSummary{}, nil
+		}
+		if f.ModuleID != 0 {
+			var mod struct{ BusinessID uint64 }
+			if err := q.db.WithContext(ctx).Table("modules").Select("business_id").
+				Where("id = ? AND deleted_at IS NULL", f.ModuleID).Take(&mod).Error; err != nil || !scope.CanReadBusiness(mod.BusinessID) {
+				return 0, []HostSummary{}, nil
+			}
+		}
+	}
+
 	tx := q.db.WithContext(ctx).Table("hosts h").
 		Joins("LEFT JOIN cloud_areas ca ON ca.id = h.cloud_area_id").
 		Where("h.deleted_at IS NULL")
+
+	if !scope.IsUnrestricted() {
+		allowed := scope.AllowedBusinessIDs()
+		if len(allowed) == 0 && !scope.CanAccessPool() {
+			return 0, []HostSummary{}, nil
+		}
+		if scope.CanAccessPool() && len(allowed) > 0 {
+			tx = tx.Where(
+				"(EXISTS (SELECT 1 FROM host_node_memberships ms WHERE ms.host_id = h.id AND ms.node_kind = ? AND ms.business_id IN ?) OR EXISTS (SELECT 1 FROM host_node_memberships mp WHERE mp.host_id = h.id AND mp.node_kind = ?) OR NOT EXISTS (SELECT 1 FROM host_node_memberships ma WHERE ma.host_id = h.id))",
+				types.NodeKindBizModule, allowed, types.NodeKindPoolDirectory,
+			)
+		} else if len(allowed) > 0 {
+			tx = tx.Where(
+				"EXISTS (SELECT 1 FROM host_node_memberships ms WHERE ms.host_id = h.id AND ms.node_kind = ? AND ms.business_id IN ?)",
+				types.NodeKindBizModule, allowed,
+			)
+		} else {
+			tx = tx.Where(
+				"(EXISTS (SELECT 1 FROM host_node_memberships mp WHERE mp.host_id = h.id AND mp.node_kind = ?) OR NOT EXISTS (SELECT 1 FROM host_node_memberships ma WHERE ma.host_id = h.id))",
+				types.NodeKindPoolDirectory,
+			)
+		}
+	}
 	if kw := strings.TrimSpace(f.Keyword); kw != "" {
 		like := "%" + kw + "%"
 		tx = tx.Where(fmt.Sprintf("(%s LIKE ? OR h.host_name LIKE ? OR %s LIKE ?)", q.ipExpr(), q.customFieldsText()), like, like, like)
@@ -426,6 +478,24 @@ func (q *Query) GetHost(ctx context.Context, hostID int64, ip string) (*HostDeta
 	var rows []hostRow
 	if err := tx.Limit(5).Scan(&rows).Error; err != nil {
 		return nil, err
+	}
+	scope := auth.EffectiveScope(ctx)
+	if !scope.IsUnrestricted() && len(rows) > 0 {
+		ids := make([]uuid.UUID, len(rows))
+		for i, r := range rows {
+			ids[i] = r.ID
+		}
+		shared, placeErr := storage.ListHostPlacements(ctx, q.db, ids)
+		if placeErr != nil {
+			return nil, placeErr
+		}
+		visible := make([]hostRow, 0, len(rows))
+		for _, r := range rows {
+			if scope.CanReadHostPlacements(shared[r.ID]) {
+				visible = append(visible, r)
+			}
+		}
+		rows = visible
 	}
 	if len(rows) == 0 {
 		return nil, fmt.Errorf("主机 %w（host_id=%d ip=%q）", ErrNotFound, hostID, ip)
@@ -530,6 +600,23 @@ const scanLimit = 5000
 
 // QueryChanges 按条件查主机变更，按时间倒序返回前 Limit 条，并返回命中总数。
 func (q *Query) QueryChanges(ctx context.Context, f ChangeFilter) (int, []ChangeEntry, error) {
+	scope := auth.EffectiveScope(ctx)
+	if !scope.IsUnrestricted() {
+		if len(scope.AllowedBusinessIDs()) == 0 {
+			return 0, []ChangeEntry{}, nil
+		}
+		if f.BusinessID != 0 && !scope.CanReadBusiness(f.BusinessID) {
+			return 0, []ChangeEntry{}, nil
+		}
+		if f.ModuleID != 0 {
+			var mod struct{ BusinessID uint64 }
+			if err := q.db.WithContext(ctx).Table("modules").Select("business_id").
+				Where("id = ? AND deleted_at IS NULL", f.ModuleID).Take(&mod).Error; err != nil || !scope.CanReadBusiness(mod.BusinessID) {
+				return 0, []ChangeEntry{}, nil
+			}
+		}
+	}
+
 	tx := q.db.WithContext(ctx).Table("resource_histories").
 		Select("id, resource_id, change_type, before_data, after_data, changed_by, changed_at, resource_name").
 		Where("model_uid = ?", "host")
@@ -563,7 +650,7 @@ func (q *Query) QueryChanges(ctx context.Context, f ChangeFilter) (int, []Change
 		bizFilter = fmt.Sprint(f.BusinessID)
 	}
 	var placedAt map[uint64]map[string]any
-	if f.ModuleID != 0 {
+	if f.ModuleID != 0 || !scope.IsUnrestricted() {
 		if placedAt, err = q.placementsAt(ctx, rows); err != nil {
 			return 0, nil, err
 		}
@@ -572,6 +659,9 @@ func (q *Query) QueryChanges(ctx context.Context, f ChangeFilter) (int, []Change
 	out := []ChangeEntry{}
 	for _, r := range rows {
 		before, after := decode(r.BeforeData), decode(r.AfterData)
+		if !scope.IsUnrestricted() && !scope.CanReadAuditSnapshots(before, after, placedAt[r.ID]) {
+			continue
+		}
 		if bizFilter != "" && fmt.Sprint(before["business_id"]) != bizFilter && fmt.Sprint(after["business_id"]) != bizFilter {
 			continue
 		}
@@ -662,12 +752,31 @@ func isPlacementRow(r historyRow) bool {
 func (q *Query) HostIDByIP(ctx context.Context, ip string) (int64, error) {
 	ip = strings.TrimSpace(ip)
 	var rows []struct {
+		ID        uuid.UUID
 		DisplayID int64
 		HostName  string
 	}
-	if err := q.db.WithContext(ctx).Table("hosts h").Select("h.display_id, h.host_name").
+	if err := q.db.WithContext(ctx).Table("hosts h").Select("h.id, h.display_id, h.host_name").
 		Where("h.deleted_at IS NULL").Where(q.ipExpr()+" = ?", ip).Limit(5).Scan(&rows).Error; err != nil {
 		return 0, err
+	}
+	scope := auth.EffectiveScope(ctx)
+	if !scope.IsUnrestricted() && len(rows) > 0 {
+		ids := make([]uuid.UUID, len(rows))
+		for i, r := range rows {
+			ids[i] = r.ID
+		}
+		shared, err := storage.ListHostPlacements(ctx, q.db, ids)
+		if err != nil {
+			return 0, err
+		}
+		visible := rows[:0]
+		for _, r := range rows {
+			if scope.CanReadHostPlacements(shared[r.ID]) {
+				visible = append(visible, r)
+			}
+		}
+		rows = visible
 	}
 	switch len(rows) {
 	case 0:
@@ -875,6 +984,9 @@ type PoolDirectory struct {
 
 // ListPoolDirectories 列出资源池目录及主机数。
 func (q *Query) ListPoolDirectories(ctx context.Context) ([]PoolDirectory, error) {
+	if !auth.EffectiveScope(ctx).CanAccessPool() {
+		return []PoolDirectory{}, nil
+	}
 	var out []PoolDirectory
 	err := q.db.WithContext(ctx).Table("resource_directories d").
 		Select(`d.id AS directory_id, d.name, d.path, d.is_default,

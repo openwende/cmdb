@@ -52,6 +52,14 @@ func (h *HostHandler) CreateHost(c *gin.Context) {
 		return
 	}
 
+	if req.BusinessID != nil {
+		if !requireWriteBusiness(c, *req.BusinessID) {
+			return
+		}
+	} else if !requirePoolAccess(c) {
+		return
+	}
+
 	tenantID := systemTenantUUID
 	createdBy := currentUserID(c)
 
@@ -81,6 +89,16 @@ func (h *HostHandler) BatchImportHosts(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Error(c, http.StatusBadRequest, err.Error())
 		return
+	}
+
+	for _, item := range req.Hosts {
+		if item.BusinessID != nil {
+			if !requireWriteBusiness(c, *item.BusinessID) {
+				return
+			}
+		} else if !requirePoolAccess(c) {
+			return
+		}
 	}
 
 	tenantID := systemTenantUUID
@@ -114,6 +132,17 @@ func (h *HostHandler) GetHost(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
+	}
+	if scope := requestScope(c); !scope.IsUnrestricted() {
+		placements, placeErr := h.service.GetHostPlacements(c.Request.Context(), id)
+		if placeErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": placeErr.Error()})
+			return
+		}
+		if !scope.CanReadHostPlacements(placements) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: no access to host"})
+			return
+		}
 	}
 
 	c.JSON(http.StatusOK, host)
@@ -152,6 +181,20 @@ func (h *HostHandler) ListHosts(c *gin.Context) {
 		params.PageSize = 20
 	}
 
+	if params.BusinessID != nil {
+		var bizID uint64
+		if *params.BusinessID > 0 {
+			bizID = uint64(*params.BusinessID)
+		}
+		if !requireReadBusiness(c, bizID) {
+			return
+		}
+	}
+	if params.InPool != nil && *params.InPool && !requestScope(c).CanAccessPool() {
+		response.List(c, []types.Host{}, params.Page, params.PageSize, 0)
+		return
+	}
+
 	tenantID := systemTenantUUID
 
 	hosts, total, err := h.service.ListHosts(c.Request.Context(), tenantID, &params)
@@ -183,6 +226,10 @@ func (h *HostHandler) UpdateHost(c *gin.Context) {
 	var req types.UpdateHostRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if !h.requireHostWriteAccess(c, id) {
 		return
 	}
 
@@ -220,6 +267,10 @@ func (h *HostHandler) UpdateHostCustomFields(c *gin.Context) {
 		return
 	}
 
+	if !h.requireHostWriteAccess(c, id) {
+		return
+	}
+
 	updatedBy := currentUserID(c)
 
 	host, err := h.service.UpdateCustomFields(c.Request.Context(), id, req.CustomFields, updatedBy)
@@ -246,6 +297,10 @@ func (h *HostHandler) DeleteHost(c *gin.Context) {
 		return
 	}
 
+	if !h.requireHostWriteAccess(c, id) {
+		return
+	}
+
 	// 默认标记为已销毁（而不是软删除）
 	markDestroyed := true
 	if markDestroyedStr := c.Query("mark_destroyed"); markDestroyedStr == "false" {
@@ -258,4 +313,21 @@ func (h *HostHandler) DeleteHost(c *gin.Context) {
 	}
 
 	c.Status(http.StatusNoContent)
+}
+
+func (h *HostHandler) requireHostWriteAccess(c *gin.Context, hostID uuid.UUID) bool {
+	scope := requestScope(c)
+	if scope.IsUnrestricted() {
+		return true
+	}
+	placements, err := h.service.GetHostPlacements(c.Request.Context(), hostID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return false
+	}
+	if !scope.CanWriteHostPlacements(placements) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: no write access to host"})
+		return false
+	}
+	return true
 }

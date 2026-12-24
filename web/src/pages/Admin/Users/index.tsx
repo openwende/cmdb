@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Drawer, Form, Input, Select, Space, Table, Tag, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -11,6 +11,8 @@ import {
   resetAuthUserPassword,
   updateAuthUser,
 } from '@/api/services/auth';
+import { getBusinessList } from '@/api/services/resource';
+import type { BusinessDetail } from '@/api/types/resource';
 import { useTranslation } from 'react-i18next';
 import {
   buildPasswordRules,
@@ -27,14 +29,14 @@ const UserDrawer: React.FC<{
   loading: boolean;
   mode: 'create' | 'edit';
   initialUser?: AuthManagedUser | null;
+  businesses: BusinessDetail[];
   onClose: () => void;
-  onSubmit: (
-    payload: CreateAuthUserPayload | { display_name: string; status: string; role: string },
-  ) => Promise<void>;
-}> = ({ open, loading, mode, initialUser, onClose, onSubmit }) => {
+  onSubmit: (payload: CreateAuthUserPayload | UpdateAuthUserPayload) => Promise<void>;
+}> = ({ open, loading, mode, initialUser, businesses, onClose, onSubmit }) => {
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const passwordRules = buildPasswordRules(t);
+  const selectedRole = Form.useWatch('role', form) as string | undefined;
 
   useEffect(() => {
     if (!open) {
@@ -48,6 +50,7 @@ const UserDrawer: React.FC<{
         display_name: initialUser.display_name,
         status: initialUser.status,
         role: initialUser.role,
+        business_ids: initialUser.business_ids ?? [],
       });
       return;
     }
@@ -55,17 +58,28 @@ const UserDrawer: React.FC<{
     form.setFieldsValue({
       status: 'active',
       role: 'viewer',
+      business_ids: [],
     });
   }, [form, initialUser, mode, open]);
 
   const handleSubmit = async () => {
     const values = await form.validateFields();
+    const businessIDs: number[] =
+      values.role === 'admin'
+        ? []
+        : Array.isArray(values.business_ids)
+          ? values.business_ids
+              .map((id: number | string) => Number(id))
+              .filter((id: number) => id > 0)
+          : [];
+
     if (mode === 'create') {
       await onSubmit({
         username: values.username.trim(),
         display_name: values.display_name.trim(),
         password: normalizePassword(values.password),
         role: values.role,
+        business_ids: businessIDs,
       });
       return;
     }
@@ -74,6 +88,7 @@ const UserDrawer: React.FC<{
       display_name: values.display_name.trim(),
       status: values.status,
       role: values.role,
+      business_ids: businessIDs,
     });
   };
 
@@ -152,6 +167,27 @@ const UserDrawer: React.FC<{
             }))}
           />
         </Form.Item>
+        {selectedRole === 'admin' ? (
+          <div className="user-admin__scope-hint">{t('auth.userManagement.scope.adminHint')}</div>
+        ) : (
+          <Form.Item
+            label={t('auth.userManagement.fields.businessScope')}
+            name="business_ids"
+            extra={t('auth.userManagement.scope.help')}
+          >
+            <Select
+              mode="multiple"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder={t('auth.userManagement.placeholders.businessScope')}
+              options={businesses.map((biz) => ({
+                value: biz.id,
+                label: biz.name,
+              }))}
+            />
+          </Form.Item>
+        )}
       </Form>
     </Drawer>
   );
@@ -216,6 +252,7 @@ const PasswordDrawer: React.FC<{
 const UserManagementPage: React.FC = () => {
   const { t } = useTranslation();
   const [users, setUsers] = useState<AuthManagedUser[]>([]);
+  const [businesses, setBusinesses] = useState<BusinessDetail[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [passwordSubmitting, setPasswordSubmitting] = useState(false);
@@ -224,11 +261,25 @@ const UserManagementPage: React.FC = () => {
   const [passwordDrawerVisible, setPasswordDrawerVisible] = useState(false);
   const [editingUser, setEditingUser] = useState<AuthManagedUser | null>(null);
 
+  const businessNameMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const biz of businesses) {
+      map.set(biz.id, biz.name);
+    }
+    return map;
+  }, [businesses]);
+
   const fetchUsers = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await listAuthUsers();
-      setUsers(response.items || []);
+      const [usersResp, bizResp] = await Promise.all([
+        listAuthUsers(),
+        getBusinessList({ limit: 100, offset: 0 }).catch(() => null),
+      ]);
+      setUsers(usersResp.items || []);
+      if (bizResp?.data?.items) {
+        setBusinesses(bizResp.data.items);
+      }
     } catch (error) {
       console.error(error);
       message.error(t('auth.userManagement.messages.loadFailed'));
@@ -258,9 +309,7 @@ const UserManagementPage: React.FC = () => {
     setPasswordDrawerVisible(true);
   };
 
-  const handleSubmitUser = async (
-    payload: CreateAuthUserPayload | { display_name: string; status: string; role: string },
-  ) => {
+  const handleSubmitUser = async (payload: CreateAuthUserPayload | UpdateAuthUserPayload) => {
     try {
       setSubmitting(true);
       if (drawerMode === 'create') {
@@ -319,6 +368,27 @@ const UserManagementPage: React.FC = () => {
       dataIndex: 'role',
       width: 120,
       render: (value: string) => <Tag color="blue">{t(`auth.userManagement.roles.${value}`)}</Tag>,
+    },
+    {
+      title: t('auth.userManagement.columns.businessScope'),
+      dataIndex: 'business_ids',
+      width: 240,
+      render: (value: number[] | undefined, record) => {
+        if (record.role === 'admin') {
+          return <Tag color="gold">{t('auth.userManagement.scope.allBusinesses')}</Tag>;
+        }
+        const ids = value ?? [];
+        if (ids.length === 0) {
+          return <Tag color="default">{t('auth.userManagement.scope.unassigned')}</Tag>;
+        }
+        return (
+          <Space size={[4, 4]} wrap>
+            {ids.map((id) => (
+              <Tag key={id}>{businessNameMap.get(id) ?? `#${id}`}</Tag>
+            ))}
+          </Space>
+        );
+      },
     },
     {
       title: t('auth.userManagement.columns.status'),
@@ -394,6 +464,7 @@ const UserManagementPage: React.FC = () => {
         loading={submitting}
         mode={drawerMode}
         initialUser={editingUser}
+        businesses={businesses}
         onClose={() => setDrawerVisible(false)}
         onSubmit={handleSubmitUser}
       />

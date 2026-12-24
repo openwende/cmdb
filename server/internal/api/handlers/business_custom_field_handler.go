@@ -21,7 +21,7 @@ func NewBusinessCustomFieldHandler(service business_custom_field.Service) *Busin
 
 func (h *BusinessCustomFieldHandler) ListCustomFields(c *gin.Context) {
 	businessID, ok := parseBusinessUUID(c)
-	if !ok {
+	if !ok || !requireReadBusiness(c, businessID) {
 		return
 	}
 	objectType := c.Query("object_type")
@@ -35,7 +35,7 @@ func (h *BusinessCustomFieldHandler) ListCustomFields(c *gin.Context) {
 
 func (h *BusinessCustomFieldHandler) CreateGroup(c *gin.Context) {
 	businessID, ok := parseBusinessUUID(c)
-	if !ok {
+	if !ok || !requireWriteBusiness(c, businessID) {
 		return
 	}
 	var req types.BusinessCustomFieldGroupPayload
@@ -53,7 +53,7 @@ func (h *BusinessCustomFieldHandler) CreateGroup(c *gin.Context) {
 
 func (h *BusinessCustomFieldHandler) UpdateGroup(c *gin.Context) {
 	businessID, ok := parseBusinessUUID(c)
-	if !ok {
+	if !ok || !requireWriteBusiness(c, businessID) {
 		return
 	}
 	groupID, err := strconv.ParseUint(c.Param("group_id"), 10, 64)
@@ -80,7 +80,7 @@ func (h *BusinessCustomFieldHandler) UpdateGroup(c *gin.Context) {
 
 func (h *BusinessCustomFieldHandler) DeleteGroup(c *gin.Context) {
 	businessID, ok := parseBusinessUUID(c)
-	if !ok {
+	if !ok || !requireWriteBusiness(c, businessID) {
 		return
 	}
 	groupID, err := strconv.ParseUint(c.Param("group_id"), 10, 64)
@@ -97,7 +97,7 @@ func (h *BusinessCustomFieldHandler) DeleteGroup(c *gin.Context) {
 
 func (h *BusinessCustomFieldHandler) CreateField(c *gin.Context) {
 	businessID, ok := parseBusinessUUID(c)
-	if !ok {
+	if !ok || !requireWriteBusiness(c, businessID) {
 		return
 	}
 	var req types.BusinessCustomFieldPayload
@@ -115,7 +115,7 @@ func (h *BusinessCustomFieldHandler) CreateField(c *gin.Context) {
 
 func (h *BusinessCustomFieldHandler) UpdateField(c *gin.Context) {
 	businessID, ok := parseBusinessUUID(c)
-	if !ok {
+	if !ok || !requireWriteBusiness(c, businessID) {
 		return
 	}
 	fieldID, err := strconv.ParseUint(c.Param("field_id"), 10, 64)
@@ -142,7 +142,7 @@ func (h *BusinessCustomFieldHandler) UpdateField(c *gin.Context) {
 
 func (h *BusinessCustomFieldHandler) DeleteField(c *gin.Context) {
 	businessID, ok := parseBusinessUUID(c)
-	if !ok {
+	if !ok || !requireWriteBusiness(c, businessID) {
 		return
 	}
 	fieldID, err := strconv.ParseUint(c.Param("field_id"), 10, 64)
@@ -159,7 +159,7 @@ func (h *BusinessCustomFieldHandler) DeleteField(c *gin.Context) {
 
 func (h *BusinessCustomFieldHandler) GetFormSchema(c *gin.Context) {
 	businessID, ok := parseBusinessUUID(c)
-	if !ok {
+	if !ok || !requireReadBusiness(c, businessID) {
 		return
 	}
 	schema, err := h.service.GetFormSchema(c.Request.Context(), businessID, c.Param("object_type"))

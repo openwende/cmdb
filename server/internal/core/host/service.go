@@ -474,3 +474,12 @@ func (s *Service) validateUpdateHostRequest(ctx context.Context, hostID uuid.UUI
 func (s *Service) HostStatistics(ctx context.Context) (*types.HostStatistics, error) {
 	return s.hostRepo.HostStatistics(ctx)
 }
+
+// GetHostPlacements 查询单台主机的当前归属（用于业务权限校验）。
+func (s *Service) GetHostPlacements(ctx context.Context, id uuid.UUID) ([]types.HostPlacement, error) {
+	placements, err := s.hostRepo.GetHostPlacements(ctx, []uuid.UUID{id})
+	if err != nil {
+		return nil, err
+	}
+	return placements[id], nil
+}

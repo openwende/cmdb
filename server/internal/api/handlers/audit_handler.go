@@ -54,6 +54,9 @@ func (h *AuditHandler) ListAuditLogs(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid bk_biz_id"})
 			return
 		}
+		if bizID > 0 && !requireReadBusiness(c, uint64(bizID)) {
+			return
+		}
 	}
 
 	var resourceID uint64
@@ -126,6 +129,15 @@ func (h *AuditHandler) GetAuditLog(c *gin.Context) {
 		notFound := apperrors.NotFoundError("audit record", c.Param("id"))
 		c.JSON(apperrors.HTTPStatus(notFound), apperrors.NewErrorResponse(notFound, ""))
 		return
+	}
+	scope := requestScope(c)
+	if !scope.IsUnrestricted() {
+		allowed := (entry.BkBizID > 0 && scope.CanReadBusiness(uint64(entry.BkBizID))) ||
+			scope.CanReadAuditSnapshots(entry.OperationDetail.Details.PreData, entry.OperationDetail.Details.CurData)
+		if !allowed {
+			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden: no access to audit record"})
+			return
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 0, "data": entry})
 }
