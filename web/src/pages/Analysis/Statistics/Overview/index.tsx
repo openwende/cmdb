@@ -11,7 +11,7 @@ import {
 import StatisticsCard from '../components/Card';
 import { getHostList } from '@/api/services/business';
 import { getBusinessList } from '@/api/services/resource';
-import { listDynamicModels, listModels } from '@/api/services/model';
+import { listModels } from '@/api/services/model';
 import { listAggregateInstances } from '@/api/services/modelInstance';
 import './style.css';
 
@@ -77,13 +77,11 @@ const Overview: React.FC = () => {
 
   useEffect(() => {
     const fetchStatistics = async () => {
-      const [businessResult, hostResult, modelResult, dynamicModelResult] =
-        await Promise.allSettled([
-          getBusinessList({ limit: 1, offset: 0 }),
-          getHostList({ params: { page: 1, page_size: 1 } }),
-          listModels(),
-          listDynamicModels(),
-        ]);
+      const [businessResult, hostResult, modelResult] = await Promise.allSettled([
+        getBusinessList({ limit: 1, offset: 0 }),
+        getHostList({ params: { page: 1, page_size: 1 } }),
+        listModels(),
+      ]);
 
       const businessTotal =
         businessResult.status === 'fulfilled'
@@ -100,11 +98,9 @@ const Overview: React.FC = () => {
             0)
           : 0;
       const models = modelResult.status === 'fulfilled' ? modelResult.value : [];
-      const dynamicModels =
-        dynamicModelResult.status === 'fulfilled' ? dynamicModelResult.value : [];
 
-      const instanceModelUIDs = dynamicModels
-        .map((model) => model.uid)
+      const instanceModelUIDs = models
+        .map((model) => model.name)
         .filter((uid) => uid !== 'business' && uid !== 'host');
       const instanceResults = await Promise.allSettled(
         instanceModelUIDs.map((modelUID) =>

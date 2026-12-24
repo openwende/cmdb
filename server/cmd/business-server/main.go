@@ -63,8 +63,7 @@ func main() {
 		}
 	}
 
-	// 统一 seed:canonical 建表后无条件、按正确顺序配齐内置数据(单一入口,幂等)。
-	// 顺序硬约束:内置模型(A 套)→ B 套同步,修掉收敛前 automigrate 早于 lazy 导致的空跑。
+	// 统一 seed: canonical 建表后无条件、幂等配齐内置数据（单一元模型 B 套）。
 	mainlineService := mainline.NewService(db.DB())
 	seedCtx := context.Background()
 	if err := seedAccounts(db.DB(), cfg); err != nil {
@@ -78,9 +77,6 @@ func main() {
 	}
 	if err := mainlineService.EnsureTopologySettings(seedCtx); err != nil {
 		log.Fatalf("Failed to seed topology settings: %v", err)
-	}
-	if err := storage.SeedDynamicFromStatic(db.DB()); err != nil {
-		log.Fatalf("Failed to seed dynamic-from-static data: %v", err)
 	}
 
 	// 3. Initialize HTTP Server (single composition root inside internal/api/server)

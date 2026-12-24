@@ -5,7 +5,7 @@ import { useAppMessage } from '@/utils/message';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
-import { getBusinessList, getModelDetail, listDynamicModels, listModels } from '@/api';
+import { getBusinessList, getModelDetail, listModels } from '@/api';
 import { DynamicModelDefinition, ModelAttribute, ModelDefinition } from '@/api/types/model';
 import { BusinessDetail } from '@/api/types/resource';
 import { buildModelDetailPath } from '..';
@@ -25,22 +25,21 @@ const ModelLayout: React.FC = () => {
   const [dynamicModels, setDynamicModels] = useState<DynamicModelDefinition[]>([]);
   const [businesses, setBusinesses] = useState<BusinessDetail[]>([]);
 
-  const parentModelName = useMemo(() => {
-    if (!detailModel?.mainline_parent_model_id) {
-      return '';
+  const parentModel = useMemo(() => {
+    if (detailModel?.mainline_parent_uid) {
+      return allModels.find((item) => item.name === detailModel.mainline_parent_uid);
     }
-
-    return allModels.find((item) => item.id === detailModel.mainline_parent_model_id)?.name || '';
+    if (detailModel?.mainline_parent_model_id) {
+      return allModels.find((item) => item.id === detailModel.mainline_parent_model_id);
+    }
+    return undefined;
   }, [allModels, detailModel]);
 
-  const parentModelDisplayName = useMemo(() => {
-    if (!detailModel?.mainline_parent_model_id) {
-      return '';
-    }
+  const parentModelName = parentModel?.name || detailModel?.mainline_parent_uid || '';
 
-    const parent = allModels.find((item) => item.id === detailModel.mainline_parent_model_id);
-    return parent ? `${parent.display_name} (${parent.name})` : '';
-  }, [allModels, detailModel]);
+  const parentModelDisplayName = parentModel
+    ? `${parentModel.display_name} (${parentModel.name})`
+    : parentModelName;
 
   const fetchDetail = async () => {
     if (!name) {
@@ -54,10 +53,6 @@ const ModelLayout: React.FC = () => {
         listModels(),
         getBusinessList({ limit: 100, offset: 0 }),
       ]);
-      const dynamicModelsResult = await listDynamicModels().catch((error) => {
-        console.error(error);
-        return [];
-      });
 
       if (detailResult.status === 'fulfilled') {
         setDetailModel(detailResult.value.model);
@@ -70,11 +65,30 @@ const ModelLayout: React.FC = () => {
 
       if (modelsResult.status === 'fulfilled') {
         setAllModels(modelsResult.value);
+        setDynamicModels(
+          modelsResult.value.map((item) => ({
+            id: Number(item.id) || 0,
+            uid: item.name,
+            name: item.display_name,
+            classification: item.classification,
+            group_id: item.group_id,
+            group_name: item.group_name,
+            group_display_name: item.group_display_name,
+            is_builtin: item.is_builtin,
+            is_mainline: item.is_mainline,
+            mainline_scope: item.mainline_scope,
+            mainline_level: item.mainline_level,
+            is_topology_builtin: item.is_topology_builtin,
+            mainline_parent_uid: item.mainline_parent_uid,
+            description: item.description,
+            icon: item.icon,
+            created_at: item.created_at,
+            updated_at: item.updated_at,
+          })),
+        );
       } else {
         console.error(modelsResult.reason);
       }
-
-      setDynamicModels(dynamicModelsResult);
 
       if (businessResult.status === 'fulfilled') {
         setBusinesses(businessResult.value.data.items || []);
@@ -102,7 +116,7 @@ const ModelLayout: React.FC = () => {
         attributes,
         allModels,
         dynamicModels,
-        isDynamicModel: dynamicModels.some((item) => item.uid === detailModel.name),
+        isDynamicModel: true,
         businesses,
         parentModelName,
         parentModelDisplayName,

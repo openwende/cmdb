@@ -77,7 +77,7 @@
 |---|---|---|
 | P0 稳定基线 | 构建、测试、`vet` 全部通过 | 已完成 |
 | P1 数据来源收敛 | 主线模型作为业务拓扑的权威数据，主机归属统一到 `host_node_memberships`；补齐服务端统一装配与安全止血 | 已完成，见 [实施记录](./P1-truth-layer-convergence.md)。`host_module_relations` 等旧三表已删除，`core/projection` 已移除；`/api/v2` 仅在 `ENABLE_COMPAT_AUTOMIGRATE=true` 时挂载，`instance_handler` 已移除 `X-Tenant-ID` 请求头信任，CORS 配置与单点 Composition Root 已收口 |
-| P2 元数据统一 | 两套动态模型合一（见 ADR-4） | 未完成，方向已敲定：以 B 套（`dynamic_models` / `resources`）为主体吸收 A 套模型分组与主线标记，退役分区 `model_instances` 与 `SeedDynamicFromStatic` |
+| P2 元数据统一 | 两套动态模型合一（见 ADR-4） | 已完成：B 套（`dynamic_models` / `dynamic_attributes` / `resources`）已吸收模型分组与主线元数据，新增迁移 `20261224120000_unify_dynamic_models` 退役 A 套表（`models` / `model_attributes` / 分区 `model_instances`），移除 `SeedDynamicFromStatic`、`/api/v1/models/*` 及旧分区工具，前端已全部切至 `/api/v1/model-groups` 与 `/api/v1/dynamic-models/*` |
 | P3 关系图 | 第一层可信关系图、事件流、期望状态与实际状态 | 未完成。`core/resource_graph` 仍保留但 `/api/v2` 默认不挂载，去留在此阶段决定 |
 | P4 AI 能力与权限 | 自然语言查询、自动发现、影响分析、漂移检测；业务级读写权限隔离（见 ADR-5） | 部分完成：MCP 服务和 [`ai/`](../../ai/README.zh-CN.md) 的调查助手已实现；业务级权限隔离、自动发现、影响分析、漂移检测待实施 |
 

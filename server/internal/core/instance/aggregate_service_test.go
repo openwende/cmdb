@@ -285,3 +285,34 @@ func TestAggregateInstance_GetInstance_ReturnsMainlineBindingContext(t *testing.
 	require.Equal(t, true, view.BindingContext["topology_bound"])
 	require.Equal(t, "SmokeSet3", view.Properties["name"])
 }
+
+func TestAggregateInstance_InstanceStatistics_JoinsDynamicModels(t *testing.T) {
+	db := setupAggregateInstanceTestDB(t)
+	require.NoError(t, db.Exec(`
+		CREATE TABLE dynamic_models (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			uid TEXT NOT NULL UNIQUE,
+			name TEXT NOT NULL
+		)
+	`).Error)
+	require.NoError(t, db.Exec(`
+		INSERT INTO dynamic_models (uid, name) VALUES ('set', '集群'), ('switch', '交换机')
+	`).Error)
+	require.NoError(t, db.Exec(`
+		INSERT INTO mainline_instances (id, model_name, business_id, ref_id, name, path, level, sort_order, is_default, extra, created_at, updated_at)
+		VALUES (1, 'set', 1001, '1', 's1', 'business_1001.set_1', 1, 0, FALSE, '{}', ?, ?)
+	`, time.Now().UTC(), time.Now().UTC()).Error)
+	require.NoError(t, db.Exec(`
+		INSERT INTO resources (id, model_uid, name, configs, created_at, updated_at)
+		VALUES (1, 'switch', 'sw-1', '{}', ?, ?), (2, 'switch', 'sw-2', '{}', ?, ?)
+	`, time.Now().UTC(), time.Now().UTC(), time.Now().UTC(), time.Now().UTC()).Error)
+
+	svc := NewAggregateService(db, dynamic_model.NewService(db))
+	stats, err := svc.InstanceStatistics(context.Background())
+	require.NoError(t, err)
+	require.Len(t, stats.ByModel, 2)
+	require.Equal(t, "交换机", stats.ByModel[0].Name)
+	require.Equal(t, int64(2), stats.ByModel[0].Count)
+	require.Equal(t, "集群", stats.ByModel[1].Name)
+	require.Equal(t, int64(1), stats.ByModel[1].Count)
+}

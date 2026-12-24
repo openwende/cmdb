@@ -16,6 +16,7 @@ func MigrateDynamicModels(db *gorm.DB) error {
 	// 1. 创建基础表（使用 GORM AutoMigrate）
 	// 注意：AutoMigrate 无法处理 Generated Columns，需要手动添加
 	if err := db.AutoMigrate(
+		&types.ModelGroup{},
 		&types.DynamicModel{},
 		&types.DynamicAttribute{},
 		&types.Resource{},
@@ -46,11 +47,14 @@ func MigrateDynamicModels(db *gorm.DB) error {
 	}
 
 	// 5. 初始化预定义数据
+	if err := seedBuiltinModelGroups(db); err != nil {
+		return fmt.Errorf("初始化内置模型分组失败: %w", err)
+	}
 	if err := seedBuiltinData(db); err != nil {
 		return fmt.Errorf("初始化预定义数据失败: %w", err)
 	}
-	if err := seedBuiltinDynamicModelsFromStaticModels(db); err != nil {
-		return fmt.Errorf("同步内置模型失败: %w", err)
+	if err := seedBuiltinDynamicAttributes(db); err != nil {
+		return fmt.Errorf("初始化内置动态属性失败: %w", err)
 	}
 
 	return nil
@@ -69,8 +73,7 @@ func MigrateRuntimeSupportTables(db *gorm.DB) error {
 		return fmt.Errorf("升级审计日志冗余列失败: %w", err)
 	}
 
-	// seed(关联类型 + A→B 套同步)已收敛到 storage.SeedBuiltins / SeedDynamicFromStatic,
-	// 由 main.go 在 canonical 建表 + mainline 内置模型之后无条件、按正确顺序调用。
+	// 内置 seed 已收敛到 storage.SeedBuiltins，由 main.go 在启动阶段无条件调用。
 	return nil
 }
 
@@ -99,10 +102,28 @@ func upgradeResourceHistoriesColumns(db *gorm.DB) error {
 func runtimeSupportDDL(dialect string) []string {
 	if dialect == "sqlite" {
 		return []string{
+			`CREATE TABLE IF NOT EXISTS model_groups (
+				id TEXT PRIMARY KEY,
+				name TEXT NOT NULL UNIQUE,
+				display_name TEXT NOT NULL,
+				description TEXT DEFAULT '',
+				sort_order INTEGER NOT NULL DEFAULT 0,
+				is_builtin BOOLEAN NOT NULL DEFAULT FALSE,
+				created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+				updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+			)`,
 			`CREATE TABLE IF NOT EXISTS dynamic_models (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				uid TEXT NOT NULL,
 				name TEXT NOT NULL,
+				classification TEXT NOT NULL DEFAULT 'resource',
+				group_id TEXT,
+				is_builtin BOOLEAN NOT NULL DEFAULT FALSE,
+				is_mainline BOOLEAN NOT NULL DEFAULT FALSE,
+				mainline_scope TEXT NOT NULL DEFAULT 'none',
+				mainline_level INTEGER,
+				is_topology_builtin BOOLEAN NOT NULL DEFAULT FALSE,
+				mainline_parent_uid TEXT,
 				is_paused BOOLEAN NOT NULL DEFAULT FALSE,
 				description TEXT,
 				icon TEXT,
@@ -122,6 +143,8 @@ func runtimeSupportDDL(dialect string) []string {
 				is_unique BOOLEAN NOT NULL DEFAULT FALSE,
 				unique_group TEXT,
 				is_read_only BOOLEAN NOT NULL DEFAULT FALSE,
+				is_system BOOLEAN NOT NULL DEFAULT FALSE,
+				sort_order INTEGER NOT NULL DEFAULT 0,
 				default_value TEXT,
 				placeholder TEXT,
 				unit TEXT,
@@ -214,10 +237,28 @@ func runtimeSupportDDL(dialect string) []string {
 	}
 
 	return []string{
+		`CREATE TABLE IF NOT EXISTS model_groups (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			name VARCHAR(100) UNIQUE NOT NULL,
+			display_name VARCHAR(200) NOT NULL,
+			description TEXT DEFAULT '',
+			sort_order INT NOT NULL DEFAULT 0,
+			is_builtin BOOLEAN NOT NULL DEFAULT FALSE,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
 		`CREATE TABLE IF NOT EXISTS dynamic_models (
 			id BIGSERIAL PRIMARY KEY,
 			uid VARCHAR(50) NOT NULL,
 			name VARCHAR(100) NOT NULL,
+			classification VARCHAR(50) NOT NULL DEFAULT 'resource',
+			group_id UUID REFERENCES model_groups(id) ON DELETE SET NULL,
+			is_builtin BOOLEAN NOT NULL DEFAULT FALSE,
+			is_mainline BOOLEAN NOT NULL DEFAULT FALSE,
+			mainline_scope VARCHAR(20) NOT NULL DEFAULT 'none',
+			mainline_level INTEGER,
+			is_topology_builtin BOOLEAN NOT NULL DEFAULT FALSE,
+			mainline_parent_uid VARCHAR(50),
 			is_paused BOOLEAN NOT NULL DEFAULT FALSE,
 			description VARCHAR(500),
 			icon VARCHAR(50),
@@ -237,6 +278,8 @@ func runtimeSupportDDL(dialect string) []string {
 			is_unique BOOLEAN NOT NULL DEFAULT FALSE,
 			unique_group VARCHAR(50),
 			is_read_only BOOLEAN NOT NULL DEFAULT FALSE,
+			is_system BOOLEAN NOT NULL DEFAULT FALSE,
+			sort_order INT NOT NULL DEFAULT 0,
 			default_value VARCHAR(500),
 			placeholder VARCHAR(200),
 			unit VARCHAR(20),
@@ -337,49 +380,53 @@ func runtimeSupportDDL(dialect string) []string {
 	}
 }
 
-type builtinStaticModelSeed struct {
-	UID         string
-	Name        string
-	Description string
-	Icon        string
-}
-
-func seedBuiltinDynamicModelsFromStaticModels(db *gorm.DB) error {
-	if db == nil || !db.Migrator().HasTable("models") {
+func seedBuiltinModelGroups(db *gorm.DB) error {
+	if db == nil || !db.Migrator().HasTable("model_groups") {
 		return nil
 	}
 
-	var items []builtinStaticModelSeed
-	if err := db.Table("models").
-		Select("name AS uid, display_name AS name, description, icon").
-		Where("is_builtin = ?", true).
-		Order("name ASC").
-		Scan(&items).Error; err != nil {
-		return err
+	now := time.Now()
+	groups := []types.ModelGroup{
+		{
+			ID:          uuid.MustParse("11111111-1111-1111-1111-111111111111"),
+			Name:        "core_topology",
+			DisplayName: "核心拓扑",
+			Description: "承载业务主线内置模型",
+			SortOrder:   10,
+			IsBuiltin:   true,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		},
+		{
+			ID:          uuid.MustParse("22222222-2222-2222-2222-222222222222"),
+			Name:        "resource_objects",
+			DisplayName: "资源对象",
+			Description: "承载基础资源类模型",
+			SortOrder:   20,
+			IsBuiltin:   true,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		},
+		{
+			ID:          uuid.MustParse("33333333-3333-3333-3333-333333333333"),
+			Name:        "custom_models",
+			DisplayName: "自定义模型",
+			Description: "承载用户扩展的自定义模型",
+			SortOrder:   30,
+			IsBuiltin:   true,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		},
 	}
 
-	now := time.Now()
-	for _, item := range items {
-		if item.UID == "" || item.Name == "" {
-			continue
-		}
-
-		if err := db.Exec(
-			`INSERT INTO dynamic_models (uid, name, is_paused, description, icon, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(uid) DO UPDATE
-			 SET name = excluded.name,
-			     description = excluded.description,
-			     icon = excluded.icon,
-			     updated_at = excluded.updated_at`,
-			item.UID,
-			item.Name,
-			false,
-			item.Description,
-			item.Icon,
-			now,
-			now,
-		).Error; err != nil {
+	for _, group := range groups {
+		var existing types.ModelGroup
+		err := db.Where("name = ?", group.Name).First(&existing).Error
+		if err == gorm.ErrRecordNotFound {
+			if err := db.Create(&group).Error; err != nil {
+				return err
+			}
+		} else if err != nil {
 			return err
 		}
 	}
@@ -387,230 +434,107 @@ func seedBuiltinDynamicModelsFromStaticModels(db *gorm.DB) error {
 	return nil
 }
 
-type builtinStaticAttributeSeed struct {
-	ModelUID   string
-	FieldUID   string
-	FieldName  string
-	FieldType  string
-	IsRequired bool
-	IsUnique   bool
-	IsEditable bool
-	IsSystem   bool
-	Options    []byte
-}
-
-type builtinStaticAttributeDefinition struct {
-	Name        string
-	DisplayName string
+type builtinDynamicAttributeDefinition struct {
+	FieldUID    string
+	FieldName   string
 	FieldType   string
 	IsRequired  bool
 	IsUnique    bool
 	IsEditable  bool
 	IsSystem    bool
 	SortOrder   int
-	Options     map[string]interface{}
+	Placeholder string
+	Unit        string
+	Default     string
+	EnumValues  []string
 }
 
-func builtinStaticModelAttributes() map[string][]builtinStaticAttributeDefinition {
-	return map[string][]builtinStaticAttributeDefinition{
+func builtinDynamicModelAttributes() map[string][]builtinDynamicAttributeDefinition {
+	return map[string][]builtinDynamicAttributeDefinition{
 		"business": {
-			{Name: "bk_biz_id", DisplayName: "业务 ID", FieldType: "int", IsRequired: true, IsUnique: true, IsEditable: false, IsSystem: true, SortOrder: 10},
-			{Name: "bk_biz_name", DisplayName: "业务名称", FieldType: "string", IsRequired: true, IsUnique: true, IsEditable: true, IsSystem: true, SortOrder: 20},
-			{Name: "life_cycle", DisplayName: "生命周期", FieldType: "enum", IsEditable: true, IsSystem: true, SortOrder: 30, Options: map[string]interface{}{"enum_values": []string{"testing", "online"}}},
-			{Name: "time_zone", DisplayName: "时区", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 40},
-			{Name: "language", DisplayName: "语言", FieldType: "enum", IsEditable: true, IsSystem: true, SortOrder: 50, Options: map[string]interface{}{"enum_values": []string{"zh", "en"}}},
-			{Name: "bk_biz_maintainer", DisplayName: "运维负责人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 60},
-			{Name: "bk_biz_productor", DisplayName: "产品负责人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 70},
-			{Name: "bk_biz_tester", DisplayName: "测试负责人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 80},
-			{Name: "bk_biz_developer", DisplayName: "开发负责人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 90},
-			{Name: "operator", DisplayName: "操作人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 100},
+			{FieldUID: "bk_biz_id", FieldName: "业务 ID", FieldType: "int", IsRequired: true, IsUnique: true, IsEditable: false, IsSystem: true, SortOrder: 10},
+			{FieldUID: "bk_biz_name", FieldName: "业务名称", FieldType: "string", IsRequired: true, IsUnique: true, IsEditable: true, IsSystem: true, SortOrder: 20},
+			{FieldUID: "life_cycle", FieldName: "生命周期", FieldType: "enum", IsEditable: true, IsSystem: true, SortOrder: 30, EnumValues: []string{"testing", "online"}},
+			{FieldUID: "time_zone", FieldName: "时区", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 40},
+			{FieldUID: "language", FieldName: "语言", FieldType: "enum", IsEditable: true, IsSystem: true, SortOrder: 50, EnumValues: []string{"zh", "en"}},
+			{FieldUID: "bk_biz_maintainer", FieldName: "运维负责人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 60},
+			{FieldUID: "bk_biz_productor", FieldName: "产品负责人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 70},
+			{FieldUID: "bk_biz_tester", FieldName: "测试负责人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 80},
+			{FieldUID: "bk_biz_developer", FieldName: "开发负责人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 90},
+			{FieldUID: "operator", FieldName: "操作人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 100},
 		},
 		"set": {
-			{Name: "bk_set_id", DisplayName: "集群 ID", FieldType: "int", IsRequired: true, IsUnique: true, IsEditable: false, IsSystem: true, SortOrder: 10},
-			{Name: "bk_set_name", DisplayName: "集群名称", FieldType: "string", IsRequired: true, IsEditable: true, IsSystem: true, SortOrder: 20},
-			{Name: "bk_set_desc", DisplayName: "集群描述", FieldType: "text", IsEditable: true, IsSystem: true, SortOrder: 30},
-			{Name: "bk_set_env", DisplayName: "环境类型", FieldType: "enum", IsEditable: true, IsSystem: true, SortOrder: 40, Options: map[string]interface{}{"enum_values": []string{"1", "2", "3"}}},
+			{FieldUID: "bk_set_id", FieldName: "集群 ID", FieldType: "int", IsRequired: true, IsUnique: true, IsEditable: false, IsSystem: true, SortOrder: 10},
+			{FieldUID: "bk_set_name", FieldName: "集群名称", FieldType: "string", IsRequired: true, IsEditable: true, IsSystem: true, SortOrder: 20},
+			{FieldUID: "bk_set_desc", FieldName: "集群描述", FieldType: "text", IsEditable: true, IsSystem: true, SortOrder: 30},
+			{FieldUID: "bk_set_env", FieldName: "环境类型", FieldType: "enum", IsEditable: true, IsSystem: true, SortOrder: 40, EnumValues: []string{"1", "2", "3"}},
 		},
 		"module": {
-			{Name: "bk_module_id", DisplayName: "模块 ID", FieldType: "int", IsRequired: true, IsUnique: true, IsEditable: false, IsSystem: true, SortOrder: 10},
-			{Name: "bk_module_name", DisplayName: "模块名称", FieldType: "string", IsRequired: true, IsEditable: true, IsSystem: true, SortOrder: 20},
-			{Name: "service_type", DisplayName: "服务类型", FieldType: "enum", IsEditable: true, IsSystem: true, SortOrder: 30, Options: map[string]interface{}{"enum_values": []string{"web", "api", "db", "cache", "mq", "other"}}},
-			{Name: "service_category_id", DisplayName: "服务分类", FieldType: "int", IsEditable: true, IsSystem: true, SortOrder: 40},
-			{Name: "operator", DisplayName: "主要维护人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 50},
-			{Name: "bk_bak_operator", DisplayName: "备份维护人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 60},
+			{FieldUID: "bk_module_id", FieldName: "模块 ID", FieldType: "int", IsRequired: true, IsUnique: true, IsEditable: false, IsSystem: true, SortOrder: 10},
+			{FieldUID: "bk_module_name", FieldName: "模块名称", FieldType: "string", IsRequired: true, IsEditable: true, IsSystem: true, SortOrder: 20},
+			{FieldUID: "service_type", FieldName: "服务类型", FieldType: "enum", IsEditable: true, IsSystem: true, SortOrder: 30, EnumValues: []string{"web", "api", "db", "cache", "mq", "other"}},
+			{FieldUID: "service_category_id", FieldName: "服务分类", FieldType: "int", IsEditable: true, IsSystem: true, SortOrder: 40},
+			{FieldUID: "operator", FieldName: "主要维护人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 50},
+			{FieldUID: "bk_bak_operator", FieldName: "备份维护人", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 60},
 		},
 		"host": {
-			{Name: "bk_host_id", DisplayName: "主机 ID", FieldType: "string", IsRequired: true, IsUnique: true, IsEditable: false, IsSystem: true, SortOrder: 10},
-			{Name: "bk_host_name", DisplayName: "主机名", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 20},
-			{Name: "bk_host_innerip", DisplayName: "内网 IPv4", FieldType: "string", IsRequired: true, IsEditable: true, IsSystem: true, SortOrder: 30},
-			{Name: "bk_host_innerip_v6", DisplayName: "内网 IPv6", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 40},
-			{Name: "bk_cloud_id", DisplayName: "管控区域 ID", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 50},
+			{FieldUID: "bk_host_id", FieldName: "主机 ID", FieldType: "string", IsRequired: true, IsUnique: true, IsEditable: false, IsSystem: true, SortOrder: 10},
+			{FieldUID: "bk_host_name", FieldName: "主机名", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 20},
+			{FieldUID: "bk_host_innerip", FieldName: "内网 IPv4", FieldType: "string", IsRequired: true, IsEditable: true, IsSystem: true, SortOrder: 30},
+			{FieldUID: "bk_host_innerip_v6", FieldName: "内网 IPv6", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 40},
+			{FieldUID: "bk_cloud_id", FieldName: "管控区域 ID", FieldType: "string", IsEditable: true, IsSystem: true, SortOrder: 50},
 		},
 	}
 }
 
-func seedBuiltinStaticModelAttributesFromBuiltinModels(db *gorm.DB) error {
-	if db == nil || !db.Migrator().HasTable("models") || !db.Migrator().HasTable("model_attributes") {
+func seedBuiltinDynamicAttributes(db *gorm.DB) error {
+	if db == nil || !db.Migrator().HasTable("dynamic_attributes") {
 		return nil
 	}
 
-	type modelRef struct {
-		ID   string
-		Name string
-	}
-
-	var models []modelRef
-	if err := db.Table("models").
-		Select("id", "name").
-		Where("is_builtin = ?", true).
-		Where("name IN ?", []string{"business", "set", "module", "host"}).
-		Scan(&models).Error; err != nil {
-		return err
-	}
-
 	now := time.Now()
-	seedMap := builtinStaticModelAttributes()
-
-	for _, model := range models {
-		definitions := seedMap[model.Name]
-		for _, def := range definitions {
-			options := "{}"
-			if len(def.Options) > 0 {
-				raw, err := json.Marshal(def.Options)
+	for modelUID, defs := range builtinDynamicModelAttributes() {
+		for _, def := range defs {
+			var validators []byte
+			if len(def.EnumValues) > 0 {
+				raw, err := json.Marshal(types.FieldValidators{EnumValues: def.EnumValues})
 				if err != nil {
 					return err
 				}
-				options = string(raw)
+				validators = raw
 			}
 
-			var existingCount int64
-			if err := db.Table("model_attributes").
-				Where("model_id = ? AND name = ?", model.ID, def.Name).
-				Count(&existingCount).Error; err != nil {
-				return err
-			}
-
-			if existingCount > 0 {
-				continue
-			}
-
-			if err := db.Exec(
-				`INSERT INTO model_attributes (id, model_id, name, display_name, field_type, is_required, is_unique, is_editable, is_system, sort_order, options, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				uuid.New().String(),
-				model.ID,
-				def.Name,
-				def.DisplayName,
-				def.FieldType,
-				def.IsRequired,
-				def.IsUnique,
-				def.IsEditable,
-				def.IsSystem,
-				def.SortOrder,
-				options,
-				now,
-				now,
-			).Error; err != nil {
+			var existing types.DynamicAttribute
+			err := db.Where("model_uid = ? AND field_uid = ?", modelUID, def.FieldUID).First(&existing).Error
+			if err == gorm.ErrRecordNotFound {
+				row := types.DynamicAttribute{
+					ModelUID:     modelUID,
+					FieldUID:     def.FieldUID,
+					FieldName:    def.FieldName,
+					FieldType:    def.FieldType,
+					Category:     "config",
+					IsRequired:   def.IsRequired,
+					IsUnique:     def.IsUnique,
+					IsReadOnly:   !def.IsEditable,
+					IsSystem:     def.IsSystem,
+					SortOrder:    def.SortOrder,
+					DefaultValue: def.Default,
+					Placeholder:  def.Placeholder,
+					Unit:         def.Unit,
+					Validators:   validators,
+					CreatedAt:    now,
+					UpdatedAt:    now,
+				}
+				if err := db.Create(&row).Error; err != nil {
+					return err
+				}
+			} else if err != nil {
 				return err
 			}
 		}
 	}
 
 	return nil
-}
-
-func seedRuntimeDynamicAttributesFromStaticModels(db *gorm.DB) error {
-	if db == nil || !db.Migrator().HasTable("models") || !db.Migrator().HasTable("model_attributes") {
-		return nil
-	}
-
-	var items []builtinStaticAttributeSeed
-	if err := db.Table("model_attributes").
-		Select(`
-			models.name AS model_uid,
-			model_attributes.name AS field_uid,
-			model_attributes.display_name AS field_name,
-			model_attributes.field_type AS field_type,
-			model_attributes.is_required AS is_required,
-			model_attributes.is_unique AS is_unique,
-			model_attributes.is_editable AS is_editable,
-			model_attributes.is_system AS is_system,
-			model_attributes.options AS options
-		`).
-		Joins("JOIN models ON models.id = model_attributes.model_id").
-		Scan(&items).Error; err != nil {
-		return err
-	}
-
-	now := time.Now()
-	for _, item := range items {
-		placeholder, unit, defaultValue, validators := parseStaticAttributeOptions(item.Options)
-
-		row := types.DynamicAttribute{
-			ModelUID:     item.ModelUID,
-			FieldUID:     item.FieldUID,
-			FieldName:    item.FieldName,
-			FieldType:    item.FieldType,
-			Category:     "config",
-			IsRequired:   item.IsRequired,
-			IsUnique:     item.IsUnique,
-			IsReadOnly:   !item.IsEditable,
-			DefaultValue: defaultValue,
-			Placeholder:  placeholder,
-			Unit:         unit,
-			Validators:   validators,
-			CreatedAt:    now,
-			UpdatedAt:    now,
-		}
-
-		if err := db.Where("model_uid = ? AND field_uid = ?", row.ModelUID, row.FieldUID).
-			Assign(row).
-			FirstOrCreate(&row).Error; err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-func parseStaticAttributeOptions(raw []byte) (placeholder string, unit string, defaultValue string, validators []byte) {
-	if len(raw) == 0 {
-		return "", "", "", nil
-	}
-
-	var data map[string]interface{}
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return "", "", "", nil
-	}
-
-	fieldValidators := types.FieldValidators{}
-
-	if value, ok := data["placeholder"].(string); ok {
-		placeholder = value
-	}
-	if value, ok := data["unit"].(string); ok {
-		unit = value
-	}
-	if value, exists := data["default"]; exists && value != nil {
-		defaultValue = fmt.Sprint(value)
-	}
-	if value, ok := data["enum_values"].([]interface{}); ok {
-		fieldValidators.EnumValues = make([]string, 0, len(value))
-		for _, item := range value {
-			if item == nil {
-				continue
-			}
-			fieldValidators.EnumValues = append(fieldValidators.EnumValues, fmt.Sprint(item))
-		}
-	}
-	if len(fieldValidators.EnumValues) > 0 {
-		raw, err := json.Marshal(fieldValidators)
-		if err == nil {
-			validators = raw
-		}
-	}
-
-	return placeholder, unit, defaultValue, validators
 }
 
 // addGeneratedColumns 添加生成列

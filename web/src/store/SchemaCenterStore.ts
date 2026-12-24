@@ -33,7 +33,7 @@ interface SchemaCenterStoreState {
   formSchemas: Record<string, SchemaCenterContract>;
   loading: boolean;
   error: string | null;
-  loadSchema: (modelUID: string) => Promise<void>;
+  loadSchema: (modelUID: string, force?: boolean) => Promise<void>;
   loadFormSchema: (modelUID: string, scene: string, businessID?: number) => Promise<void>;
   reset: () => void;
 }
@@ -46,8 +46,8 @@ export const useSchemaCenterStore = create<SchemaCenterStoreState>((set, get) =>
   loading: false,
   error: null,
 
-  loadSchema: async (modelUID) => {
-    if (get().schemas[modelUID]) {
+  loadSchema: async (modelUID, force = false) => {
+    if (!force && get().schemas[modelUID]) {
       return;
     }
 

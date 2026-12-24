@@ -12,10 +12,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/openwende/cmdb/server/internal/core/instance"
+	"github.com/openwende/cmdb/server/internal/core/dynamic_model"
 	"github.com/openwende/cmdb/server/internal/core/mainline"
-	"github.com/openwende/cmdb/server/internal/core/model"
-	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
 )
 
@@ -130,11 +128,11 @@ func setupTopologyTestDB(t *testing.T) *gorm.DB {
 			created_at DATETIME,
 			updated_at DATETIME
 		)`,
-		`CREATE TABLE models (
-				id TEXT PRIMARY KEY,
-				name TEXT NOT NULL UNIQUE,
-			display_name TEXT NOT NULL,
-			classification TEXT NOT NULL,
+		`CREATE TABLE dynamic_models (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			uid TEXT NOT NULL UNIQUE,
+			name TEXT NOT NULL,
+			classification TEXT NOT NULL DEFAULT 'resource',
 			group_id TEXT,
 			icon TEXT,
 			is_builtin BOOLEAN NOT NULL DEFAULT FALSE,
@@ -142,37 +140,71 @@ func setupTopologyTestDB(t *testing.T) *gorm.DB {
 			mainline_scope TEXT NOT NULL DEFAULT 'none',
 			mainline_level INTEGER,
 			is_topology_builtin BOOLEAN NOT NULL DEFAULT FALSE,
-			mainline_parent_model_id TEXT,
+			mainline_parent_uid TEXT,
+			is_paused BOOLEAN NOT NULL DEFAULT FALSE,
 			description TEXT,
-				created_at DATETIME,
-				updated_at DATETIME
-			)`,
-		`CREATE TABLE model_attributes (
-				id TEXT PRIMARY KEY,
-				model_id TEXT NOT NULL,
-				name TEXT NOT NULL,
-				display_name TEXT NOT NULL,
-				field_type TEXT NOT NULL,
-				is_required BOOLEAN NOT NULL DEFAULT FALSE,
-				is_unique BOOLEAN NOT NULL DEFAULT FALSE,
-				is_editable BOOLEAN NOT NULL DEFAULT TRUE,
-				is_system BOOLEAN NOT NULL DEFAULT FALSE,
-				sort_order INTEGER NOT NULL DEFAULT 0,
-				options TEXT,
-				created_at DATETIME,
-				updated_at DATETIME
-			)`,
-		`CREATE TABLE model_instances (
-				id TEXT PRIMARY KEY,
-				model_id TEXT NOT NULL,
-				tenant_id TEXT NOT NULL,
-				business_id TEXT,
-				properties TEXT NOT NULL,
-				path TEXT,
-				created_at DATETIME,
-				updated_at DATETIME,
-				deleted_at DATETIME
-			)`,
+			unique_fields TEXT,
+			created_at DATETIME,
+			updated_at DATETIME
+		)`,
+		`CREATE TABLE dynamic_attributes (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			model_uid TEXT NOT NULL,
+			field_uid TEXT NOT NULL,
+			field_name TEXT NOT NULL,
+			field_type TEXT NOT NULL,
+			category TEXT NOT NULL DEFAULT 'config',
+			is_required BOOLEAN NOT NULL DEFAULT FALSE,
+			is_unique BOOLEAN NOT NULL DEFAULT FALSE,
+			unique_group TEXT,
+			is_read_only BOOLEAN NOT NULL DEFAULT FALSE,
+			is_system BOOLEAN NOT NULL DEFAULT FALSE,
+			sort_order INTEGER NOT NULL DEFAULT 0,
+			default_value TEXT,
+			placeholder TEXT,
+			unit TEXT,
+			validators TEXT,
+			created_at DATETIME,
+			updated_at DATETIME
+		)`,
+		`CREATE TABLE resources (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			model_uid TEXT NOT NULL,
+			name TEXT NOT NULL,
+			configs TEXT NOT NULL,
+			created_at DATETIME,
+			updated_at DATETIME,
+			deleted_at DATETIME
+		)`,
+		`CREATE TABLE resource_states (
+			resource_id INTEGER PRIMARY KEY,
+			last_check_time DATETIME,
+			health_status INTEGER NOT NULL DEFAULT 0,
+			metrics TEXT,
+			updated_at DATETIME
+		)`,
+		`CREATE TABLE model_unique_rules (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			model_uid TEXT NOT NULL,
+			name TEXT NOT NULL,
+			is_default BOOLEAN NOT NULL DEFAULT FALSE,
+			is_auxiliary BOOLEAN NOT NULL DEFAULT FALSE,
+			enabled BOOLEAN NOT NULL DEFAULT TRUE,
+			ignore_if_all_empty BOOLEAN NOT NULL DEFAULT TRUE,
+			description TEXT,
+			created_by TEXT,
+			updated_by TEXT,
+			created_at DATETIME,
+			updated_at DATETIME,
+			deleted_at DATETIME
+		)`,
+		`CREATE TABLE model_unique_rule_fields (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			rule_id INTEGER NOT NULL,
+			field_uid TEXT NOT NULL,
+			sort_order INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME
+		)`,
 		`CREATE TABLE mainline_instances (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				model_name TEXT NOT NULL,
@@ -231,7 +263,7 @@ func TestSetupTopologyTestDB_ModelSchemaSupportsModelGroups(t *testing.T) {
 	}
 
 	var columns []pragmaColumn
-	require.NoError(t, db.Raw("PRAGMA table_info(models)").Scan(&columns).Error)
+	require.NoError(t, db.Raw("PRAGMA table_info(dynamic_models)").Scan(&columns).Error)
 
 	hasGroupID := false
 	for _, column := range columns {
@@ -240,12 +272,12 @@ func TestSetupTopologyTestDB_ModelSchemaSupportsModelGroups(t *testing.T) {
 			break
 		}
 	}
-	require.True(t, hasGroupID, "models table should include group_id")
+	require.True(t, hasGroupID, "dynamic_models table should include group_id")
 
 	require.NoError(t, db.Exec(`
-		SELECT models.id
-		FROM models
-		LEFT JOIN model_groups ON model_groups.id = models.group_id
+		SELECT dynamic_models.id
+		FROM dynamic_models
+		LEFT JOIN model_groups ON model_groups.id = dynamic_models.group_id
 		LIMIT 1
 	`).Error)
 }
@@ -446,33 +478,34 @@ func TestCustomMainlineInstanceAppearsInTopologyTree(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	modelRepo := storage.NewModelRepository(db)
-	instanceRepo := storage.NewInstanceRepository(db)
-	modelService := model.NewService(modelRepo)
-	instanceService := instance.NewService(instanceRepo, modelRepo, db, mainline.NewService(db))
+	dynamicSvc := dynamic_model.NewService(db)
 
 	rackLevel := 3
-	_, err = modelService.CreateModel(ctx, &types.CreateModelRequest{
-		Name:                "rack",
-		DisplayName:         "机架",
-		Classification:      "business",
-		Icon:                "rack",
-		IsMainline:          true,
-		MainlineScope:       types.MainlineScopeBusiness,
-		MainlineLevel:       &rackLevel,
-		MainlineParentModel: "set",
-	})
-	require.NoError(t, err)
+	parentUID := "set"
+	require.NoError(t, dynamicSvc.CreateModel(ctx, &types.DynamicModel{
+		UID:               "rack",
+		Name:              "机架",
+		Classification:    "business",
+		Icon:              "rack",
+		IsMainline:        true,
+		MainlineScope:     types.MainlineScopeBusiness,
+		MainlineLevel:     &rackLevel,
+		MainlineParentUID: &parentUID,
+	}))
 
 	parentRef := fmt.Sprintf("%d", setNode.ID)
-	_, err = instanceService.CreateInstance(ctx, uuid.New().String(), "rack", &types.CreateInstanceRequest{
-		BusinessID:          ptrString(fmt.Sprintf("%d", bizID)),
-		MainlineParentRefID: &parentRef,
-		Properties: map[string]interface{}{
+	_, err = dynamicSvc.UpsertInstanceWithMainline(
+		ctx,
+		"rack",
+		nil,
+		map[string]interface{}{
 			"name":       "rack-a",
 			"sort_order": 20,
 		},
-	})
+		&bizID,
+		&parentRef,
+		nil,
+	)
 	require.NoError(t, err)
 
 	children, err := svc.GetNodeChildren(ctx, types.NodeTypeSet, setNode.ID)

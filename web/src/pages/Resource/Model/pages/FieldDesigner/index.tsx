@@ -52,7 +52,7 @@ const FieldDesignerPage: React.FC = () => {
       await createModelAttribute(detailModel.name, payload);
       message.success(t('common.message.createSuccess'));
       setDrawerVisible(false);
-      await refreshDetail();
+      await Promise.all([refreshDetail(), loadSchema(detailModel.name, true)]);
     } catch (error) {
       console.error(error);
       message.error(t('resource.model.messages.attributeCreateFailed'));

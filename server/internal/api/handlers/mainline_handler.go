@@ -37,21 +37,16 @@ func (h *MainlineHandler) ListModels(c *gin.Context) {
 	items := make([]types.MainlineModelResponse, 0, len(models))
 	for _, model := range models {
 		item := types.MainlineModelResponse{
-			UID:               model.Name,
-			DisplayName:       model.DisplayName,
+			UID:               model.UID,
+			DisplayName:       model.Name,
 			Classification:    model.Classification,
 			Icon:              model.Icon,
 			Description:       model.Description,
 			Scope:             model.MainlineScope,
 			Level:             model.MainlineLevel,
+			ParentModelUID:    model.MainlineParentUID,
 			IsBuiltin:         model.IsBuiltin,
 			IsTopologyBuiltin: model.IsTopologyBuiltin,
-		}
-		if model.MainlineParentModelID != nil {
-			if parent, err := h.mainlineService.GetModelByID(c.Request.Context(), *model.MainlineParentModelID); err == nil {
-				parentUID := parent.Name
-				item.ParentModelUID = &parentUID
-			}
 		}
 		items = append(items, item)
 	}
@@ -70,16 +65,17 @@ func (h *MainlineHandler) CreateModel(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"code": 0, "data": gin.H{
-		"uid":                 model.Name,
-		"display_name":        model.DisplayName,
-		"classification":      model.Classification,
-		"icon":                model.Icon,
-		"description":         model.Description,
-		"scope":               model.MainlineScope,
-		"level":               model.MainlineLevel,
-		"is_builtin":          model.IsBuiltin,
-		"is_topology_builtin": model.IsTopologyBuiltin,
+	c.JSON(http.StatusCreated, gin.H{"code": 0, "data": types.MainlineModelResponse{
+		UID:               model.UID,
+		DisplayName:       model.Name,
+		Classification:    model.Classification,
+		Icon:              model.Icon,
+		Description:       model.Description,
+		Scope:             model.MainlineScope,
+		Level:             model.MainlineLevel,
+		ParentModelUID:    model.MainlineParentUID,
+		IsBuiltin:         model.IsBuiltin,
+		IsTopologyBuiltin: model.IsTopologyBuiltin,
 	}})
 }
 
@@ -99,16 +95,17 @@ func (h *MainlineHandler) UpdateModel(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{
-		"uid":                 model.Name,
-		"display_name":        model.DisplayName,
-		"classification":      model.Classification,
-		"icon":                model.Icon,
-		"description":         model.Description,
-		"scope":               model.MainlineScope,
-		"level":               model.MainlineLevel,
-		"is_builtin":          model.IsBuiltin,
-		"is_topology_builtin": model.IsTopologyBuiltin,
+	c.JSON(http.StatusOK, gin.H{"code": 0, "data": types.MainlineModelResponse{
+		UID:               model.UID,
+		DisplayName:       model.Name,
+		Classification:    model.Classification,
+		Icon:              model.Icon,
+		Description:       model.Description,
+		Scope:             model.MainlineScope,
+		Level:             model.MainlineLevel,
+		ParentModelUID:    model.MainlineParentUID,
+		IsBuiltin:         model.IsBuiltin,
+		IsTopologyBuiltin: model.IsTopologyBuiltin,
 	}})
 }
 

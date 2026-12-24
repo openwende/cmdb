@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/openwende/cmdb/server/internal/types"
 	"gorm.io/gorm"
 )
@@ -38,13 +40,72 @@ type topologyEdgeRow struct {
 	Properties      []byte
 }
 
+// ========== 模型分组管理方法 ==========
+
+// ListModelGroups 列出所有模型分组（含每个分组下的模型数）
+func (s *service) ListModelGroups(ctx context.Context) ([]types.ModelGroup, error) {
+	var groups []types.ModelGroup
+	if err := s.db.WithContext(ctx).
+		Table("model_groups").
+		Select("model_groups.*, COUNT(dynamic_models.id) AS model_count").
+		Joins("LEFT JOIN dynamic_models ON dynamic_models.group_id = model_groups.id").
+		Group("model_groups.id").
+		Order("model_groups.sort_order ASC, model_groups.created_at ASC").
+		Find(&groups).Error; err != nil {
+		return nil, fmt.Errorf("failed to list model groups: %w", err)
+	}
+	return groups, nil
+}
+
+// CreateModelGroup 创建模型分组
+func (s *service) CreateModelGroup(ctx context.Context, req *types.CreateModelGroupRequest) (*types.ModelGroup, error) {
+	group := &types.ModelGroup{
+		ID:          uuid.New(),
+		Name:        strings.TrimSpace(req.Name),
+		DisplayName: strings.TrimSpace(req.DisplayName),
+		Description: strings.TrimSpace(req.Description),
+		SortOrder:   req.SortOrder,
+	}
+	if err := s.db.WithContext(ctx).Create(group).Error; err != nil {
+		return nil, fmt.Errorf("failed to create model group: %w", err)
+	}
+	return group, nil
+}
+
 // ========== 模型管理方法 ==========
 
-// CreateModel 创建模型
+// CreateModel 创建模型（含默认分组归类与主线元数据校验）
 func (s *service) CreateModel(ctx context.Context, model *types.DynamicModel) error {
+	model.UID = strings.TrimSpace(model.UID)
+	model.Name = strings.TrimSpace(model.Name)
+	model.Classification = strings.TrimSpace(model.Classification)
+	if model.Classification == "" {
+		model.Classification = "resource"
+	}
+
+	if s.db.Migrator().HasTable("model_groups") {
+		if model.GroupID != nil {
+			var group types.ModelGroup
+			if err := s.db.WithContext(ctx).Where("id = ?", *model.GroupID).First(&group).Error; err != nil {
+				return fmt.Errorf("invalid model group: %w", err)
+			}
+		} else {
+			var defaultGroup types.ModelGroup
+			if err := s.db.WithContext(ctx).Where("name = ?", "custom_models").First(&defaultGroup).Error; err == nil {
+				gid := defaultGroup.ID
+				model.GroupID = &gid
+			}
+		}
+	}
+
+	if err := s.validateMainlineMetadata(ctx, model); err != nil {
+		return err
+	}
+
 	if err := s.db.WithContext(ctx).Create(model).Error; err != nil {
 		return err
 	}
+	s.modelCache.Invalidate(model.UID)
 
 	if err := s.syncModelUniqueIndex(*model); err != nil {
 		return fmt.Errorf("同步唯一索引失败: %w", err)
@@ -53,10 +114,83 @@ func (s *service) CreateModel(ctx context.Context, model *types.DynamicModel) er
 	return nil
 }
 
-// ListModels 列出所有模型
+func (s *service) validateMainlineMetadata(ctx context.Context, model *types.DynamicModel) error {
+	if !model.IsMainline {
+		if model.MainlineLevel != nil || (model.MainlineParentUID != nil && strings.TrimSpace(*model.MainlineParentUID) != "") {
+			return fmt.Errorf("non-mainline model cannot set mainline_level or mainline_parent_uid")
+		}
+		switch strings.TrimSpace(model.MainlineScope) {
+		case "", types.MainlineScopeNone:
+			model.MainlineScope = types.MainlineScopeNone
+			model.MainlineParentUID = nil
+			return nil
+		default:
+			return fmt.Errorf("non-mainline model cannot set mainline_scope=%q", model.MainlineScope)
+		}
+	}
+
+	scope := strings.TrimSpace(model.MainlineScope)
+	if scope == "" {
+		scope = types.MainlineScopeBusiness
+	}
+	switch scope {
+	case types.MainlineScopeGlobal, types.MainlineScopeBusiness:
+	default:
+		return fmt.Errorf("invalid mainline_scope: %s", scope)
+	}
+	if model.MainlineLevel == nil {
+		return fmt.Errorf("mainline model requires mainline_level")
+	}
+	if *model.MainlineLevel <= 0 {
+		return fmt.Errorf("mainline level 0 is reserved for built-in business root")
+	}
+	if model.MainlineParentUID == nil || strings.TrimSpace(*model.MainlineParentUID) == "" {
+		return fmt.Errorf("mainline model requires mainline_parent_uid")
+	}
+
+	parentUID := strings.TrimSpace(*model.MainlineParentUID)
+	var parent types.DynamicModel
+	if err := s.db.WithContext(ctx).Where("uid = ?", parentUID).First(&parent).Error; err != nil {
+		return fmt.Errorf("invalid mainline parent model: %w", err)
+	}
+	if !parent.IsMainline {
+		return fmt.Errorf("mainline parent model %q is not marked as mainline", parent.UID)
+	}
+	if parent.MainlineLevel == nil {
+		return fmt.Errorf("mainline parent model %q is missing mainline level", parent.UID)
+	}
+	if *model.MainlineLevel <= *parent.MainlineLevel {
+		return fmt.Errorf("mainline level %d must be greater than parent level %d", *model.MainlineLevel, *parent.MainlineLevel)
+	}
+	if parent.UID == string(types.NodeTypeModule) {
+		return fmt.Errorf("custom mainline model cannot be attached under module")
+	}
+
+	var existing []types.DynamicModel
+	if err := s.db.WithContext(ctx).Where("is_mainline = ? AND mainline_level = ?", true, *model.MainlineLevel).Find(&existing).Error; err != nil {
+		return err
+	}
+	for _, item := range existing {
+		if item.UID != model.UID {
+			return fmt.Errorf("mainline level %d is already used by model %q", *model.MainlineLevel, item.UID)
+		}
+	}
+
+	model.MainlineScope = scope
+	model.MainlineParentUID = &parentUID
+	return nil
+}
+
+// ListModels 列出所有模型（含分组显示名）
 func (s *service) ListModels(ctx context.Context) ([]types.DynamicModel, error) {
 	var models []types.DynamicModel
-	if err := s.db.WithContext(ctx).Order("created_at DESC").Find(&models).Error; err != nil {
+	query := s.db.WithContext(ctx).Table("dynamic_models")
+	if s.db.Migrator().HasTable("model_groups") {
+		query = query.
+			Select("dynamic_models.*, model_groups.name AS group_name, model_groups.display_name AS group_display_name").
+			Joins("LEFT JOIN model_groups ON model_groups.id = dynamic_models.group_id")
+	}
+	if err := query.Order("dynamic_models.created_at DESC").Find(&models).Error; err != nil {
 		return nil, err
 	}
 	return models, nil
@@ -120,6 +254,9 @@ func (s *service) DeleteModel(ctx context.Context, uid string) error {
 
 // CreateAttribute 创建属性
 func (s *service) CreateAttribute(ctx context.Context, attr *types.DynamicAttribute) error {
+	if strings.TrimSpace(attr.Category) == "" {
+		attr.Category = "config"
+	}
 	if err := s.db.WithContext(ctx).Create(attr).Error; err != nil {
 		return err
 	}

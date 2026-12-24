@@ -12,6 +12,7 @@ export interface ModelDefinition {
   mainline_scope: string;
   mainline_level?: number | null;
   is_topology_builtin: boolean;
+  mainline_parent_uid?: string | null;
   mainline_parent_model_id?: string | null;
   description?: string;
   created_at?: string;
@@ -22,9 +23,40 @@ export interface DynamicModelDefinition {
   id: number;
   uid: string;
   name: string;
+  classification?: string;
+  group_id?: string | null;
+  group_name?: string;
+  group_display_name?: string;
+  is_builtin?: boolean;
+  is_mainline?: boolean;
+  mainline_scope?: string;
+  mainline_level?: number | null;
+  is_topology_builtin?: boolean;
+  mainline_parent_uid?: string | null;
   description?: string;
   icon?: string;
   is_paused?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DynamicAttributeDefinition {
+  id: number;
+  model_uid: string;
+  field_uid: string;
+  field_name: string;
+  field_type: string;
+  category?: string;
+  is_required?: boolean;
+  is_unique?: boolean;
+  unique_group?: string;
+  is_read_only?: boolean;
+  is_system?: boolean;
+  sort_order?: number;
+  default_value?: string;
+  placeholder?: string;
+  unit?: string;
+  validators?: Record<string, unknown> | null;
   created_at?: string;
   updated_at?: string;
 }

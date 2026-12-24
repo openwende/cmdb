@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
 )
 
@@ -88,22 +87,22 @@ func (s *service) GetTopologySettings(ctx context.Context) (*types.TopologySetti
 	return resp, nil
 }
 
-func (s *service) ListMainlineModels(ctx context.Context) ([]types.Model, error) {
+func (s *service) ListMainlineModels(ctx context.Context) ([]types.DynamicModel, error) {
 	if err := s.EnsureBuiltinModels(ctx); err != nil {
 		return nil, err
 	}
 
-	var models []types.Model
+	var models []types.DynamicModel
 	if err := s.db.WithContext(ctx).
 		Where("is_mainline = ?", true).
-		Order("mainline_level ASC NULLS LAST, display_name ASC, name ASC").
+		Order("mainline_level ASC NULLS LAST, name ASC, uid ASC").
 		Find(&models).Error; err != nil {
 		return nil, err
 	}
 	return models, nil
 }
 
-func (s *service) CreateMainlineModel(ctx context.Context, req *types.CreateMainlineModelRequest) (*types.Model, error) {
+func (s *service) CreateMainlineModel(ctx context.Context, req *types.CreateMainlineModelRequest) (*types.DynamicModel, error) {
 	uid := strings.TrimSpace(req.UID)
 	displayName := strings.TrimSpace(req.DisplayName)
 	if uid == "" || displayName == "" {
@@ -115,7 +114,7 @@ func (s *service) CreateMainlineModel(ctx context.Context, req *types.CreateMain
 	}
 
 	var exists int64
-	if err := s.db.WithContext(ctx).Model(&types.Model{}).Where("name = ?", uid).Count(&exists).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&types.DynamicModel{}).Where("uid = ?", uid).Count(&exists).Error; err != nil {
 		return nil, err
 	}
 	if exists > 0 {
@@ -127,14 +126,14 @@ func (s *service) CreateMainlineModel(ctx context.Context, req *types.CreateMain
 		scope = types.MainlineScopeBusiness
 	}
 
-	var parentModel *types.Model
+	var parentModel *types.DynamicModel
 	if req.ParentModelUID != nil && strings.TrimSpace(*req.ParentModelUID) != "" {
-		model, err := s.GetModelByName(ctx, strings.TrimSpace(*req.ParentModelUID))
+		model, err := s.GetModelByUID(ctx, strings.TrimSpace(*req.ParentModelUID))
 		if err != nil {
 			return nil, fmt.Errorf("parent model not found: %w", err)
 		}
 		if !model.IsMainline {
-			return nil, fmt.Errorf("parent model %q is not mainline", model.Name)
+			return nil, fmt.Errorf("parent model %q is not mainline", model.UID)
 		}
 		parentModel = model
 		if scope == types.MainlineScopeNone {
@@ -149,10 +148,9 @@ func (s *service) CreateMainlineModel(ctx context.Context, req *types.CreateMain
 		level = *parentModel.MainlineLevel + 1
 	}
 
-	model := &types.Model{
-		ID:             uuid.New(),
-		Name:           uid,
-		DisplayName:    displayName,
+	model := &types.DynamicModel{
+		UID:            uid,
+		Name:           displayName,
 		Classification: valueOrDefault(req.Classification, "business"),
 		Icon:           strings.TrimSpace(req.Icon),
 		Description:    strings.TrimSpace(req.Description),
@@ -162,30 +160,34 @@ func (s *service) CreateMainlineModel(ctx context.Context, req *types.CreateMain
 		MainlineLevel:  &level,
 	}
 	if parentModel != nil {
-		model.MainlineParentModelID = &parentModel.ID
+		parentUID := parentModel.UID
+		model.MainlineParentUID = &parentUID
+	}
+	if groupIDs := s.lookupBuiltinGroupIDs(ctx); len(groupIDs) > 0 {
+		if gid, ok := groupIDs["custom_models"]; ok {
+			gidCopy := gid
+			model.GroupID = &gidCopy
+		}
 	}
 
 	if err := s.db.WithContext(ctx).Create(model).Error; err != nil {
 		return nil, err
 	}
-	if err := storage.EnsureModelInstancePartition(s.db.WithContext(ctx), model); err != nil {
-		return nil, err
-	}
 	return model, nil
 }
 
-func (s *service) UpdateMainlineModel(ctx context.Context, uid string, req *types.UpdateMainlineModelRequest) (*types.Model, error) {
-	model, err := s.GetModelByName(ctx, strings.TrimSpace(uid))
+func (s *service) UpdateMainlineModel(ctx context.Context, uid string, req *types.UpdateMainlineModelRequest) (*types.DynamicModel, error) {
+	model, err := s.GetModelByUID(ctx, strings.TrimSpace(uid))
 	if err != nil {
 		return nil, err
 	}
 	if !model.IsMainline {
-		return nil, fmt.Errorf("model %q is not a mainline model", model.Name)
+		return nil, fmt.Errorf("model %q is not a mainline model", model.UID)
 	}
 
 	updates := map[string]interface{}{}
 	if req.DisplayName != nil {
-		updates["display_name"] = strings.TrimSpace(*req.DisplayName)
+		updates["name"] = strings.TrimSpace(*req.DisplayName)
 	}
 	if req.Classification != nil {
 		updates["classification"] = strings.TrimSpace(*req.Classification)
@@ -200,20 +202,20 @@ func (s *service) UpdateMainlineModel(ctx context.Context, uid string, req *type
 		updates["mainline_scope"] = strings.TrimSpace(*req.Scope)
 	}
 
-	var parentModel *types.Model
+	var parentModel *types.DynamicModel
 	if req.ParentModelUID != nil {
 		trimmed := strings.TrimSpace(*req.ParentModelUID)
 		if trimmed == "" {
-			updates["mainline_parent_model_id"] = nil
+			updates["mainline_parent_uid"] = nil
 		} else {
-			parentModel, err = s.GetModelByName(ctx, trimmed)
+			parentModel, err = s.GetModelByUID(ctx, trimmed)
 			if err != nil {
 				return nil, fmt.Errorf("parent model not found: %w", err)
 			}
 			if !parentModel.IsMainline {
-				return nil, fmt.Errorf("parent model %q is not mainline", parentModel.Name)
+				return nil, fmt.Errorf("parent model %q is not mainline", parentModel.UID)
 			}
-			updates["mainline_parent_model_id"] = parentModel.ID
+			updates["mainline_parent_uid"] = parentModel.UID
 		}
 	}
 
@@ -227,10 +229,10 @@ func (s *service) UpdateMainlineModel(ctx context.Context, uid string, req *type
 		return model, nil
 	}
 
-	if err := s.db.WithContext(ctx).Model(&types.Model{}).Where("id = ?", model.ID).Updates(updates).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&types.DynamicModel{}).Where("id = ?", model.ID).Updates(updates).Error; err != nil {
 		return nil, err
 	}
-	return s.GetModelByName(ctx, model.Name)
+	return s.GetModelByUID(ctx, model.UID)
 }
 
 func (s *service) CreateCustomNode(ctx context.Context, req *types.CreateMainlineNodeRequest) (*types.MainlineInstance, error) {
@@ -246,7 +248,7 @@ func (s *service) CreateCustomNode(ctx context.Context, req *types.CreateMainlin
 	}
 
 	node := &types.MainlineInstance{
-		ModelName:  model.Name,
+		ModelName:  model.UID,
 		BusinessID: req.BusinessID,
 		RefID:      uuid.NewString(),
 		Name:       strings.TrimSpace(req.Name),
@@ -318,13 +320,10 @@ func (s *service) MoveCustomNode(ctx context.Context, modelUID, refID string, re
 		return nil, fmt.Errorf("target parent not found: %w", err)
 	}
 
-	if model.MainlineParentModelID != nil {
-		parentModel, err := s.GetModelByID(ctx, *model.MainlineParentModelID)
-		if err != nil {
-			return nil, err
-		}
-		if targetParent.ModelName != parentModel.Name {
-			return nil, fmt.Errorf("target parent model must be %q", parentModel.Name)
+	if model.MainlineParentUID != nil && strings.TrimSpace(*model.MainlineParentUID) != "" {
+		expectedParentUID := strings.TrimSpace(*model.MainlineParentUID)
+		if targetParent.ModelName != expectedParentUID {
+			return nil, fmt.Errorf("target parent model must be %q", expectedParentUID)
 		}
 	}
 
@@ -341,42 +340,39 @@ func (s *service) MoveCustomNode(ctx context.Context, modelUID, refID string, re
 	return s.upsertNode(ctx, targetParent, desired)
 }
 
-func (s *service) resolveNodeCreateContext(ctx context.Context, modelUID string, parentModelUID, parentRefID *string) (*types.Model, *types.MainlineInstance, error) {
-	model, err := s.GetModelByName(ctx, strings.TrimSpace(modelUID))
+func (s *service) resolveNodeCreateContext(ctx context.Context, modelUID string, parentModelUID, parentRefID *string) (*types.DynamicModel, *types.MainlineInstance, error) {
+	model, err := s.GetModelByUID(ctx, strings.TrimSpace(modelUID))
 	if err != nil {
 		return nil, nil, err
 	}
 	if !model.IsMainline {
-		return nil, nil, fmt.Errorf("model %q is not a mainline model", model.Name)
+		return nil, nil, fmt.Errorf("model %q is not a mainline model", model.UID)
 	}
 	if model.IsTopologyBuiltin {
-		return nil, nil, fmt.Errorf("builtin topology model %q should use dedicated APIs", model.Name)
+		return nil, nil, fmt.Errorf("builtin topology model %q should use dedicated APIs", model.UID)
 	}
 
-	if model.MainlineParentModelID == nil {
+	if model.MainlineParentUID == nil || strings.TrimSpace(*model.MainlineParentUID) == "" {
 		return model, nil, nil
 	}
 	if parentModelUID == nil || parentRefID == nil || strings.TrimSpace(*parentModelUID) == "" || strings.TrimSpace(*parentRefID) == "" {
 		return nil, nil, fmt.Errorf("parent_model_uid and parent_ref_id are required")
 	}
 
-	parentModel, err := s.GetModelByID(ctx, *model.MainlineParentModelID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if strings.TrimSpace(*parentModelUID) != parentModel.Name {
-		return nil, nil, fmt.Errorf("parent model must be %q", parentModel.Name)
+	expectedParentUID := strings.TrimSpace(*model.MainlineParentUID)
+	if strings.TrimSpace(*parentModelUID) != expectedParentUID {
+		return nil, nil, fmt.Errorf("parent model must be %q", expectedParentUID)
 	}
 
-	parent, err := s.GetNodeByRef(ctx, types.TopologyNodeType(parentModel.Name), strings.TrimSpace(*parentRefID))
+	parent, err := s.GetNodeByRef(ctx, types.TopologyNodeType(expectedParentUID), strings.TrimSpace(*parentRefID))
 	if err != nil {
 		return nil, nil, err
 	}
 	return model, parent, nil
 }
 
-func (s *service) getMutableNode(ctx context.Context, modelUID, refID string) (*types.MainlineInstance, *types.Model, error) {
-	model, err := s.GetModelByName(ctx, strings.TrimSpace(modelUID))
+func (s *service) getMutableNode(ctx context.Context, modelUID, refID string) (*types.MainlineInstance, *types.DynamicModel, error) {
+	model, err := s.GetModelByUID(ctx, strings.TrimSpace(modelUID))
 	if err != nil {
 		return nil, nil, err
 	}

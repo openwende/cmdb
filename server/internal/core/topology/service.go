@@ -1050,7 +1050,7 @@ func (s *service) apiNodeIcon(ctx context.Context, node *types.MainlineInstance)
 	case string(types.NodeTypeHost):
 		return "host"
 	default:
-		model, err := s.mainline.GetModelByName(ctx, node.ModelName)
+		model, err := s.mainline.GetModelByUID(ctx, node.ModelName)
 		if err == nil && model.Icon != "" {
 			return model.Icon
 		}

@@ -113,27 +113,6 @@ func (s *Server) setupRoutes(db *storage.Database) {
 			businessSetAPI.GET("/:id/members", s.deps.businessHandler.ListBusinessSetMembers)
 			businessSetAPI.DELETE("/:id/members/:business_id", s.deps.businessHandler.RemoveBusinessFromSet)
 		}
-
-		// Dynamic Engine APIs (A-set, scheduled for consolidation into B-set in P2)
-		modelsAPI := v1.Group("/models")
-		{
-			modelsAPI.GET("/groups", s.deps.modelHandler.ListModelGroups)
-			modelsAPI.POST("/groups", s.deps.modelHandler.CreateModelGroup)
-			modelsAPI.GET("", s.deps.modelHandler.ListModels)
-			modelsAPI.POST("", s.deps.modelHandler.CreateModel)
-			modelsAPI.GET("/:name", s.deps.modelHandler.GetModel)
-
-			// Attributes
-			modelsAPI.POST("/:name/attributes", s.deps.modelHandler.CreateAttribute)
-
-			// Generic Instance API under /models/:name/instances
-			instancesAPI := modelsAPI.Group("/:name/instances")
-			{
-				instancesAPI.POST("", s.deps.instanceHandler.CreateInstance)
-				instancesAPI.POST("/batch", s.deps.instanceHandler.BatchCreateInstances)
-				instancesAPI.GET("", s.deps.instanceHandler.ListInstances)
-			}
-		}
 	}
 
 	// Host & Cloud Area APIs

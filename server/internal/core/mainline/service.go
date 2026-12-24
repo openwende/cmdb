@@ -12,7 +12,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
 )
 
@@ -20,28 +19,27 @@ type Service interface {
 	// WithDB returns a new Service bound to the given transaction. Used for cross-service transactions.
 	WithDB(db *gorm.DB) Service
 
-	// Sync operations (called by topology service inside transactions)
+	// Sync operations (called by topology / dynamic_model services inside transactions)
 	EnsureBuiltinModels(ctx context.Context) error
 	EnsureBusinessRoot(ctx context.Context, business *types.Business) (*types.MainlineInstance, error)
 	SyncSet(ctx context.Context, set *types.Set) (*types.MainlineInstance, error)
 	SyncModule(ctx context.Context, module *types.Module) (*types.MainlineInstance, error)
 	SyncBusinessLegacy(ctx context.Context, businessID uint64) error
-	SyncModelInstance(ctx context.Context, model *types.Model, instance *types.Instance, parentRefID *string) (*types.MainlineInstance, error)
+	SyncResourceInstance(ctx context.Context, model *types.DynamicModel, resource *types.Resource, businessID *uint64, parentRefID *string) (*types.MainlineInstance, error)
 
 	// Node queries
 	GetNodeByRef(ctx context.Context, nodeType types.TopologyNodeType, refID string) (*types.MainlineInstance, error)
 	ListChildren(ctx context.Context, node *types.MainlineInstance) ([]types.MainlineInstance, error)
 	ListBusinessRoots(ctx context.Context, businessID *uint64) ([]types.MainlineInstance, error)
 	DeleteNodeByRef(ctx context.Context, modelName, refID string) error
-	GetModelByName(ctx context.Context, name string) (*types.Model, error)
-	GetModelByID(ctx context.Context, id uuid.UUID) (*types.Model, error)
+	GetModelByUID(ctx context.Context, uid string) (*types.DynamicModel, error)
 
 	// API methods (used by mainline handler)
 	EnsureTopologySettings(ctx context.Context) error
 	GetTopologySettings(ctx context.Context) (*types.TopologySettingsResponse, error)
-	ListMainlineModels(ctx context.Context) ([]types.Model, error)
-	CreateMainlineModel(ctx context.Context, req *types.CreateMainlineModelRequest) (*types.Model, error)
-	UpdateMainlineModel(ctx context.Context, uid string, req *types.UpdateMainlineModelRequest) (*types.Model, error)
+	ListMainlineModels(ctx context.Context) ([]types.DynamicModel, error)
+	CreateMainlineModel(ctx context.Context, req *types.CreateMainlineModelRequest) (*types.DynamicModel, error)
+	UpdateMainlineModel(ctx context.Context, uid string, req *types.UpdateMainlineModelRequest) (*types.DynamicModel, error)
 	CreateCustomNode(ctx context.Context, req *types.CreateMainlineNodeRequest) (*types.MainlineInstance, error)
 	UpdateCustomNode(ctx context.Context, modelUID, refID string, req *types.UpdateMainlineNodeRequest) (*types.MainlineInstance, error)
 	DeleteCustomNode(ctx context.Context, modelUID, refID string) error
@@ -62,58 +60,70 @@ func (s *service) WithDB(db *gorm.DB) Service {
 
 func (s *service) EnsureBuiltinModels(ctx context.Context) error {
 	type builtinModel struct {
+		uid               string
 		name              string
-		displayName       string
 		classification    string
+		groupName         string
 		icon              string
+		description       string
 		isMainline        bool
 		mainlineLevel     *int
 		mainlineScope     string
 		isTopologyBuiltin bool
-		parentName        *string
+		parentUID         *string
 	}
 
+	groupIDs := s.lookupBuiltinGroupIDs(ctx)
+
 	level0, level1, level2 := 0, 1, 2
-	businessName := string(types.NodeTypeBusiness)
-	setName := string(types.NodeTypeSet)
+	businessUID := string(types.NodeTypeBusiness)
+	setUID := string(types.NodeTypeSet)
 	models := []builtinModel{
 		{
-			name:              businessName,
-			displayName:       "业务",
+			uid:               businessUID,
+			name:              "业务",
 			classification:    "business",
+			groupName:         "core_topology",
 			icon:              "business",
+			description:       "系统内置业务主线模型",
 			isMainline:        true,
 			mainlineLevel:     &level0,
 			mainlineScope:     types.MainlineScopeGlobal,
 			isTopologyBuiltin: true,
 		},
 		{
-			name:              setName,
-			displayName:       "集群",
+			uid:               setUID,
+			name:              "集群",
 			classification:    "business",
+			groupName:         "core_topology",
 			icon:              "cluster",
+			description:       "系统内置集群主线模型",
 			isMainline:        true,
 			mainlineLevel:     &level1,
 			mainlineScope:     types.MainlineScopeBusiness,
 			isTopologyBuiltin: true,
-			parentName:        &businessName,
+			parentUID:         &businessUID,
 		},
 		{
-			name:              string(types.NodeTypeModule),
-			displayName:       "模块",
+			uid:               string(types.NodeTypeModule),
+			name:              "模块",
 			classification:    "business",
+			groupName:         "core_topology",
 			icon:              "module",
+			description:       "系统内置模块主线模型",
 			isMainline:        true,
 			mainlineLevel:     &level2,
 			mainlineScope:     types.MainlineScopeBusiness,
 			isTopologyBuiltin: true,
-			parentName:        &setName,
+			parentUID:         &setUID,
 		},
 		{
-			name:              string(types.NodeTypeHost),
-			displayName:       "主机",
+			uid:               string(types.NodeTypeHost),
+			name:              "主机",
 			classification:    "resource",
+			groupName:         "resource_objects",
 			icon:              "host",
+			description:       "系统内置主机资源模型",
 			isMainline:        false,
 			mainlineScope:     types.MainlineScopeNone,
 			isTopologyBuiltin: true,
@@ -121,12 +131,12 @@ func (s *service) EnsureBuiltinModels(ctx context.Context) error {
 	}
 
 	for _, builtin := range models {
-		var model types.Model
-		err := s.db.WithContext(ctx).Where("name = ?", builtin.name).First(&model).Error
+		var existing types.DynamicModel
+		err := s.db.WithContext(ctx).Where("uid = ?", builtin.uid).First(&existing).Error
 		switch {
 		case err == nil:
 			updates := map[string]interface{}{
-				"display_name":        builtin.displayName,
+				"name":                builtin.name,
 				"classification":      builtin.classification,
 				"icon":                builtin.icon,
 				"is_builtin":          true,
@@ -134,50 +144,46 @@ func (s *service) EnsureBuiltinModels(ctx context.Context) error {
 				"mainline_scope":      builtin.mainlineScope,
 				"is_topology_builtin": builtin.isTopologyBuiltin,
 			}
+			if existing.Description == "" {
+				updates["description"] = builtin.description
+			}
+			if existing.GroupID == nil {
+				if gid, ok := groupIDs[builtin.groupName]; ok {
+					updates["group_id"] = gid
+				}
+			}
 			if builtin.mainlineLevel != nil {
 				updates["mainline_level"] = *builtin.mainlineLevel
 			} else {
 				updates["mainline_level"] = nil
 			}
-
-			if builtin.parentName != nil {
-				var parent types.Model
-				if err := s.db.WithContext(ctx).Where("name = ?", *builtin.parentName).First(&parent).Error; err == nil {
-					updates["mainline_parent_model_id"] = parent.ID
-				}
+			if builtin.parentUID != nil {
+				updates["mainline_parent_uid"] = *builtin.parentUID
 			} else {
-				updates["mainline_parent_model_id"] = nil
+				updates["mainline_parent_uid"] = nil
 			}
-
-			if err := s.db.WithContext(ctx).Model(&types.Model{}).Where("id = ?", model.ID).Updates(updates).Error; err != nil {
-				return err
-			}
-			if err := storage.EnsureModelInstancePartition(s.db.WithContext(ctx), &model); err != nil {
+			if err := s.db.WithContext(ctx).Model(&types.DynamicModel{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
 				return err
 			}
 		case err == gorm.ErrRecordNotFound:
-			model = types.Model{
-				ID:                uuid.New(),
+			model := types.DynamicModel{
+				UID:               builtin.uid,
 				Name:              builtin.name,
-				DisplayName:       builtin.displayName,
 				Classification:    builtin.classification,
 				Icon:              builtin.icon,
+				Description:       builtin.description,
 				IsBuiltin:         true,
 				IsMainline:        builtin.isMainline,
 				MainlineScope:     builtin.mainlineScope,
 				MainlineLevel:     builtin.mainlineLevel,
 				IsTopologyBuiltin: builtin.isTopologyBuiltin,
+				MainlineParentUID: builtin.parentUID,
 			}
-			if builtin.parentName != nil {
-				var parent types.Model
-				if err := s.db.WithContext(ctx).Where("name = ?", *builtin.parentName).First(&parent).Error; err == nil {
-					model.MainlineParentModelID = &parent.ID
-				}
+			if gid, ok := groupIDs[builtin.groupName]; ok {
+				gidCopy := gid
+				model.GroupID = &gidCopy
 			}
 			if err := s.db.WithContext(ctx).Create(&model).Error; err != nil {
-				return err
-			}
-			if err := storage.EnsureModelInstancePartition(s.db.WithContext(ctx), &model); err != nil {
 				return err
 			}
 		default:
@@ -186,6 +192,23 @@ func (s *service) EnsureBuiltinModels(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func (s *service) lookupBuiltinGroupIDs(ctx context.Context) map[string]uuid.UUID {
+	result := make(map[string]uuid.UUID)
+	if !s.db.Migrator().HasTable("model_groups") {
+		return result
+	}
+	var groups []types.ModelGroup
+	if err := s.db.WithContext(ctx).
+		Where("name IN ?", []string{"core_topology", "resource_objects", "custom_models"}).
+		Find(&groups).Error; err != nil {
+		return result
+	}
+	for _, g := range groups {
+		result[g.Name] = g.ID
+	}
+	return result
 }
 
 func (s *service) EnsureBusinessRoot(ctx context.Context, business *types.Business) (*types.MainlineInstance, error) {
@@ -361,62 +384,57 @@ func (s *service) ListBusinessRoots(ctx context.Context, businessID *uint64) ([]
 	return nodes, nil
 }
 
-func (s *service) GetModelByName(ctx context.Context, name string) (*types.Model, error) {
-	var model types.Model
-	if err := s.db.WithContext(ctx).Where("name = ?", name).First(&model).Error; err != nil {
+func (s *service) GetModelByUID(ctx context.Context, uid string) (*types.DynamicModel, error) {
+	var model types.DynamicModel
+	if err := s.db.WithContext(ctx).Where("uid = ?", uid).First(&model).Error; err != nil {
 		return nil, err
 	}
 	return &model, nil
 }
 
-func (s *service) GetModelByID(ctx context.Context, id uuid.UUID) (*types.Model, error) {
-	var model types.Model
-	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&model).Error; err != nil {
-		return nil, err
-	}
-	return &model, nil
-}
-
-func (s *service) SyncModelInstance(ctx context.Context, model *types.Model, instance *types.Instance, parentRefID *string) (*types.MainlineInstance, error) {
+func (s *service) SyncResourceInstance(
+	ctx context.Context,
+	model *types.DynamicModel,
+	resource *types.Resource,
+	businessID *uint64,
+	parentRefID *string,
+) (*types.MainlineInstance, error) {
 	if model == nil {
 		return nil, fmt.Errorf("model is required")
 	}
 	if !model.IsMainline {
-		return nil, fmt.Errorf("model %q is not a mainline model", model.Name)
+		return nil, fmt.Errorf("model %q is not a mainline model", model.UID)
 	}
 	if model.MainlineLevel == nil {
-		return nil, fmt.Errorf("model %q is missing mainline_level", model.Name)
+		return nil, fmt.Errorf("model %q is missing mainline_level", model.UID)
 	}
 
 	var parent *types.MainlineInstance
-	if model.MainlineParentModelID != nil {
+	if model.MainlineParentUID != nil && strings.TrimSpace(*model.MainlineParentUID) != "" {
 		if parentRefID == nil || strings.TrimSpace(*parentRefID) == "" {
-			return nil, fmt.Errorf("mainline model %q requires mainline_parent_ref_id", model.Name)
+			return nil, fmt.Errorf("mainline model %q requires mainline_parent_ref_id", model.UID)
 		}
-		parentModel, err := s.GetModelByID(ctx, *model.MainlineParentModelID)
-		if err != nil {
-			return nil, err
-		}
-		parent, err = s.GetNodeByRef(ctx, types.TopologyNodeType(parentModel.Name), strings.TrimSpace(*parentRefID))
+		var err error
+		parent, err = s.GetNodeByRef(ctx, types.TopologyNodeType(strings.TrimSpace(*model.MainlineParentUID)), strings.TrimSpace(*parentRefID))
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	businessID, err := s.resolveBusinessID(instance, parent)
+	resolvedBizID, err := s.resolveBusinessID(businessID, parent)
 	if err != nil {
 		return nil, err
 	}
 
-	props := decodeInstanceProperties(instance.Properties)
+	props := decodeInstanceProperties(resource.Configs)
 	node := &types.MainlineInstance{
-		ModelName:  model.Name,
-		BusinessID: businessID,
-		RefID:      instance.ID.String(),
-		Name:       mainlineInstanceName(model, instance, props),
+		ModelName:  model.UID,
+		BusinessID: resolvedBizID,
+		RefID:      strconv.FormatUint(resource.ID, 10),
+		Name:       mainlineResourceName(model, resource, props),
 		Level:      *model.MainlineLevel,
 		SortOrder:  mainlineSortOrder(props),
-		Extra:      datatypes.JSON(instance.Properties),
+		Extra:      datatypes.JSON(resource.Configs),
 	}
 	return s.upsertNode(ctx, parent, node)
 }
@@ -527,17 +545,16 @@ func decodeInstanceProperties(raw []byte) map[string]interface{} {
 	return props
 }
 
-func mainlineInstanceName(model *types.Model, instance *types.Instance, props map[string]interface{}) string {
+func mainlineResourceName(model *types.DynamicModel, resource *types.Resource, props map[string]interface{}) string {
 	for _, key := range []string{"name", "display_name", "label", "title", "bk_inst_name"} {
 		if value, ok := props[key].(string); ok && strings.TrimSpace(value) != "" {
 			return strings.TrimSpace(value)
 		}
 	}
-	shortID := instance.ID.String()
-	if len(shortID) > 8 {
-		shortID = shortID[:8]
+	if strings.TrimSpace(resource.Name) != "" && resource.Name != "未命名资源" {
+		return strings.TrimSpace(resource.Name)
 	}
-	return fmt.Sprintf("%s-%s", model.DisplayName, shortID)
+	return fmt.Sprintf("%s-%d", model.Name, resource.ID)
 }
 
 func mainlineSortOrder(props map[string]interface{}) int {
@@ -555,12 +572,12 @@ func mainlineSortOrder(props map[string]interface{}) int {
 	}
 }
 
-func (s *service) resolveBusinessID(instance *types.Instance, parent *types.MainlineInstance) (uint64, error) {
-	if instance.BusinessID != nil {
-		if parent != nil && *instance.BusinessID != parent.BusinessID {
+func (s *service) resolveBusinessID(businessID *uint64, parent *types.MainlineInstance) (uint64, error) {
+	if businessID != nil && *businessID > 0 {
+		if parent != nil && *businessID != parent.BusinessID {
 			return 0, fmt.Errorf("instance business_id does not match parent business scope")
 		}
-		return *instance.BusinessID, nil
+		return *businessID, nil
 	}
 	if parent != nil {
 		return parent.BusinessID, nil

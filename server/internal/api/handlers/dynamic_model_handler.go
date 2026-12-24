@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/openwende/cmdb/server/internal/core/dynamic_model"
 	"github.com/openwende/cmdb/server/internal/types"
 	"gorm.io/gorm"
@@ -29,15 +30,59 @@ func NewDynamicModelHandler(service dynamic_model.Service, db *gorm.DB) *Dynamic
 	}
 }
 
+// ========== 模型分组 API ==========
+
+// ListModelGroups 列出所有模型分组
+// GET /api/v1/model-groups
+func (h *DynamicModelHandler) ListModelGroups(c *gin.Context) {
+	groups, err := h.service.ListModelGroups(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"code": 0,
+		"data": groups,
+	})
+}
+
+// CreateModelGroup 创建模型分组
+// POST /api/v1/model-groups
+func (h *DynamicModelHandler) CreateModelGroup(c *gin.Context) {
+	var req types.CreateModelGroupRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	group, err := h.service.CreateModelGroup(c.Request.Context(), &req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{
+		"code": 0,
+		"data": group,
+	})
+}
+
 // ========== 模型管理 API ==========
 
 // CreateModelRequest 创建模型请求
 type CreateModelRequest struct {
-	UID          string                   `json:"uid" binding:"required"`
-	Name         string                   `json:"name" binding:"required"`
-	Description  string                   `json:"description"`
-	Icon         string                   `json:"icon"`
-	UniqueFields *types.UniqueFieldConfig `json:"unique_fields"`
+	UID               string                   `json:"uid" binding:"required"`
+	Name              string                   `json:"name" binding:"required"`
+	Classification    string                   `json:"classification"`
+	GroupID           string                   `json:"group_id"`
+	Description       string                   `json:"description"`
+	Icon              string                   `json:"icon"`
+	IsMainline        bool                     `json:"is_mainline"`
+	MainlineScope     string                   `json:"mainline_scope"`
+	MainlineLevel     *int                     `json:"mainline_level"`
+	MainlineParentUID *string                  `json:"mainline_parent_uid"`
+	UniqueFields      *types.UniqueFieldConfig `json:"unique_fields"`
 }
 
 // CreateModel 创建模型
@@ -50,10 +95,24 @@ func (h *DynamicModelHandler) CreateModel(c *gin.Context) {
 	}
 
 	model := &types.DynamicModel{
-		UID:         req.UID,
-		Name:        req.Name,
-		Description: req.Description,
-		Icon:        req.Icon,
+		UID:               req.UID,
+		Name:              req.Name,
+		Classification:    req.Classification,
+		Description:       req.Description,
+		Icon:              req.Icon,
+		IsMainline:        req.IsMainline,
+		MainlineScope:     req.MainlineScope,
+		MainlineLevel:     req.MainlineLevel,
+		MainlineParentUID: req.MainlineParentUID,
+	}
+
+	if strings.TrimSpace(req.GroupID) != "" {
+		groupUUID, err := uuid.Parse(strings.TrimSpace(req.GroupID))
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid group_id"})
+			return
+		}
+		model.GroupID = &groupUUID
 	}
 
 	if req.UniqueFields != nil {
@@ -61,7 +120,7 @@ func (h *DynamicModelHandler) CreateModel(c *gin.Context) {
 	}
 
 	if err := h.service.CreateModel(c.Request.Context(), model); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -93,7 +152,7 @@ func (h *DynamicModelHandler) GetModel(c *gin.Context) {
 
 	model, err := h.service.GetModel(c.Request.Context(), uid)
 	if err != nil {
-		if _, ok := err.(*dynamic_model.ModelNotFoundError); ok {
+		if _, ok := err.(*dynamic_model.ModelNotFoundError); ok || errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
@@ -162,11 +221,13 @@ type CreateAttributeRequest struct {
 	FieldUID     string                 `json:"field_uid" binding:"required"`
 	FieldName    string                 `json:"field_name" binding:"required"`
 	FieldType    string                 `json:"field_type" binding:"required"`
-	Category     string                 `json:"category" binding:"required"`
+	Category     string                 `json:"category"`
 	IsRequired   bool                   `json:"is_required"`
 	IsUnique     bool                   `json:"is_unique"`
 	UniqueGroup  string                 `json:"unique_group"`
 	IsReadOnly   bool                   `json:"is_read_only"`
+	IsSystem     bool                   `json:"is_system"`
+	SortOrder    int                    `json:"sort_order"`
 	DefaultValue string                 `json:"default_value"`
 	Placeholder  string                 `json:"placeholder"`
 	Unit         string                 `json:"unit"`
@@ -194,6 +255,8 @@ func (h *DynamicModelHandler) CreateAttribute(c *gin.Context) {
 		IsUnique:     req.IsUnique,
 		UniqueGroup:  req.UniqueGroup,
 		IsReadOnly:   req.IsReadOnly,
+		IsSystem:     req.IsSystem,
+		SortOrder:    req.SortOrder,
 		DefaultValue: req.DefaultValue,
 		Placeholder:  req.Placeholder,
 		Unit:         req.Unit,
@@ -768,8 +831,10 @@ func (h *DynamicModelHandler) GetFormSchema(c *gin.Context) {
 
 // UpsertInstanceRequest 创建/更新实例请求
 type UpsertInstanceRequest struct {
-	ResourceID *uint64                `json:"resource_id,omitempty"`
-	Data       map[string]interface{} `json:"data" binding:"required"`
+	ResourceID          *uint64                `json:"resource_id,omitempty"`
+	Data                map[string]interface{} `json:"data" binding:"required"`
+	BusinessID          *uint64                `json:"business_id,omitempty"`
+	MainlineParentRefID *string                `json:"mainline_parent_ref_id,omitempty"`
 }
 
 // UpsertInstance 创建或更新资源实例
@@ -790,7 +855,15 @@ func (h *DynamicModelHandler) UpsertInstance(c *gin.Context) {
 		UserAgent: c.Request.UserAgent(),
 	}
 
-	resourceID, err := h.service.UpsertInstance(c.Request.Context(), modelUID, req.ResourceID, req.Data, auditCtx)
+	resourceID, err := h.service.UpsertInstanceWithMainline(
+		c.Request.Context(),
+		modelUID,
+		req.ResourceID,
+		req.Data,
+		req.BusinessID,
+		req.MainlineParentRefID,
+		auditCtx,
+	)
 	if err != nil {
 		// 处理特定错误
 		switch e := err.(type) {
@@ -804,6 +877,10 @@ func (h *DynamicModelHandler) UpsertInstance(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": e.Error()})
 			return
 		default:
+			if strings.Contains(err.Error(), "mainline") || strings.Contains(err.Error(), "business_id") {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}

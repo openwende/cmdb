@@ -16,7 +16,6 @@ import (
 	"github.com/openwende/cmdb/server/internal/core/host_membership"
 	"github.com/openwende/cmdb/server/internal/core/instance"
 	"github.com/openwende/cmdb/server/internal/core/mainline"
-	"github.com/openwende/cmdb/server/internal/core/model"
 	"github.com/openwende/cmdb/server/internal/core/process"
 	"github.com/openwende/cmdb/server/internal/core/resource_directory"
 	"github.com/openwende/cmdb/server/internal/core/resource_graph"
@@ -55,8 +54,6 @@ type container struct {
 
 	authHandler                *handlers.AuthHandler
 	businessHandler            *handlers.BusinessHandler
-	modelHandler               *handlers.ModelHandler
-	instanceHandler            *handlers.InstanceHandler
 	hostHandler                *handlers.HostHandler
 	hostDetailHandler          *handlers.HostDetailHandler
 	cloudAreaHandler           *handlers.CloudAreaHandler
@@ -99,14 +96,6 @@ func newContainer(cfg *config.Config, db *gorm.DB, opts Options) *container {
 	businessService := business.NewService(db, businessRepo, businessSetRepo, personnelRepo)
 	businessService.SetTopologyInitializer(topologyService.InitializeBusinessTopology)
 	businessHandler := handlers.NewBusinessHandler(businessService)
-
-	// Static/A-set model & instance domain
-	modelRepo := storage.NewModelRepository(db)
-	instanceRepo := storage.NewInstanceRepository(db)
-	modelService := model.NewService(modelRepo)
-	instanceService := instance.NewService(instanceRepo, modelRepo, db, mainlineService)
-	modelHandler := handlers.NewModelHandler(modelService)
-	instanceHandler := handlers.NewInstanceHandler(instanceService)
 
 	// Host & cloud area domain
 	hostRepo := storage.NewHostRepository(db)
@@ -152,8 +141,6 @@ func newContainer(cfg *config.Config, db *gorm.DB, opts Options) *container {
 		dynamicModelService:        dynamicModelService,
 		authHandler:                authHandler,
 		businessHandler:            businessHandler,
-		modelHandler:               modelHandler,
-		instanceHandler:            instanceHandler,
 		hostHandler:                hostHandler,
 		hostDetailHandler:          hostDetailHandler,
 		cloudAreaHandler:           cloudAreaHandler,

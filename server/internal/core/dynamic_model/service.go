@@ -12,11 +12,16 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/openwende/cmdb/server/internal/core/mainline"
 	"github.com/openwende/cmdb/server/internal/types"
 )
 
-// ModelSchemaService 管理动态模型与其属性的 schema（模型 CRUD + 属性 CRUD）。
+// ModelSchemaService 管理动态模型与其属性的 schema（分组 + 模型 CRUD + 属性 CRUD）。
 type ModelSchemaService interface {
+	// 模型分组 CRUD
+	ListModelGroups(ctx context.Context) ([]types.ModelGroup, error)
+	CreateModelGroup(ctx context.Context, req *types.CreateModelGroupRequest) (*types.ModelGroup, error)
+
 	// 模型 CRUD
 	CreateModel(ctx context.Context, model *types.DynamicModel) error
 	ListModels(ctx context.Context) ([]types.DynamicModel, error)
@@ -34,6 +39,7 @@ type ModelSchemaService interface {
 // InstanceService 管理动态模型实例的增删改查与视图。
 type InstanceService interface {
 	UpsertInstance(ctx context.Context, modelUID string, resourceID *uint64, data map[string]interface{}, auditCtx *AuditContext) (uint64, error)
+	UpsertInstanceWithMainline(ctx context.Context, modelUID string, resourceID *uint64, data map[string]interface{}, businessID *uint64, mainlineParentRefID *string, auditCtx *AuditContext) (uint64, error)
 	GetInstance(ctx context.Context, resourceID uint64) (*types.Resource, error)
 	ListInstances(ctx context.Context, modelUID string, filters map[string]interface{}, page, pageSize int) ([]types.Resource, int64, error)
 	DeleteInstance(ctx context.Context, resourceID uint64, auditCtx *AuditContext) error
@@ -145,7 +151,7 @@ func (c *AttributeCache) Get(modelUID string) ([]types.DynamicAttribute, error) 
 
 	// 从数据库加载
 	var attributes []types.DynamicAttribute
-	if err := c.db.Where("model_uid = ?", modelUID).Find(&attributes).Error; err != nil {
+	if err := c.db.Where("model_uid = ?", modelUID).Order("sort_order ASC, id ASC").Find(&attributes).Error; err != nil {
 		return nil, err
 	}
 
@@ -188,7 +194,13 @@ func (c *ModelCache) Get(modelUID string) (*types.DynamicModel, error) {
 	}
 
 	var m types.DynamicModel
-	if err := c.db.Where("uid = ?", modelUID).First(&m).Error; err != nil {
+	query := c.db.Table("dynamic_models")
+	if c.db.Migrator().HasTable("model_groups") {
+		query = query.
+			Select("dynamic_models.*, model_groups.name AS group_name, model_groups.display_name AS group_display_name").
+			Joins("LEFT JOIN model_groups ON model_groups.id = dynamic_models.group_id")
+	}
+	if err := query.Where("dynamic_models.uid = ?", modelUID).First(&m).Error; err != nil {
 		return nil, err
 	}
 
@@ -209,6 +221,19 @@ type AuditContext struct {
 // UpsertInstance 智能写入/更新资源实例
 // 自动分流配置数据和状态数据，支持审计日志
 func (s *service) UpsertInstance(ctx context.Context, modelUID string, resourceID *uint64, data map[string]interface{}, auditCtx *AuditContext) (uint64, error) {
+	return s.UpsertInstanceWithMainline(ctx, modelUID, resourceID, data, nil, nil, auditCtx)
+}
+
+// UpsertInstanceWithMainline 写入/更新资源实例，并在模型为主线模型时同事务同步 mainline_instances。
+func (s *service) UpsertInstanceWithMainline(
+	ctx context.Context,
+	modelUID string,
+	resourceID *uint64,
+	data map[string]interface{},
+	businessID *uint64,
+	mainlineParentRefID *string,
+	auditCtx *AuditContext,
+) (uint64, error) {
 	// 1. 检查模型是否存在
 	model, err := s.modelCache.Get(modelUID)
 	if err != nil {
@@ -220,6 +245,15 @@ func (s *service) UpsertInstance(ctx context.Context, modelUID string, resourceI
 
 	if model.IsPaused {
 		return 0, fmt.Errorf("模型 %s 已停用", modelUID)
+	}
+
+	if model.IsMainline && model.MainlineParentUID != nil && strings.TrimSpace(*model.MainlineParentUID) != "" {
+		if mainlineParentRefID == nil || strings.TrimSpace(*mainlineParentRefID) == "" {
+			return 0, fmt.Errorf("mainline_parent_ref_id is required for model %q", model.UID)
+		}
+	}
+	if !model.IsMainline && mainlineParentRefID != nil && strings.TrimSpace(*mainlineParentRefID) != "" {
+		return 0, fmt.Errorf("mainline_parent_ref_id is only supported for mainline models")
 	}
 
 	// 2. 获取属性定义
@@ -294,7 +328,14 @@ func (s *service) UpsertInstance(ctx context.Context, modelUID string, resourceI
 
 		persistedResourceID = resource.ID
 
-		// 5.2 Upsert resource_states 表（如果有状态数据）
+		// 5.2 主线模型实例同步 mainline_instances（同一事务）
+		if model.IsMainline {
+			if _, err := mainline.NewService(tx).SyncResourceInstance(ctx, model, resource, businessID, mainlineParentRefID); err != nil {
+				return err
+			}
+		}
+
+		// 5.3 Upsert resource_states 表（如果有状态数据）
 		if len(stateData) > 0 {
 			state := &types.ResourceState{
 				ResourceID:    persistedResourceID,

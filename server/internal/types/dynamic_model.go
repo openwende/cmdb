@@ -3,22 +3,38 @@ package types
 import (
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
-// DynamicModel 模型定义表 - 定义资源类型（如 Host, Switch）
-// 替代传统的为每种资源创建独立表的方式，通过元数据驱动实现动态模型
+// DynamicModel 模型定义表 - 定义资源类型（如 business, set, module, host, switch）
+// P2 统一元模型（ADR-4）：作为系统唯一模型定义表，承载分组、主线标记与动态属性。
 type DynamicModel struct {
-	ID           uint64         `gorm:"primaryKey" json:"id"`
-	UID          string         `gorm:"uniqueIndex;size:50;not null;comment:模型唯一标识，如 host, switch" json:"uid"`
-	Name         string         `gorm:"size:100;not null;comment:显示名称，如 主机, 交换机" json:"name"`
-	IsPaused     bool           `gorm:"default:false;comment:是否停用" json:"is_paused"`
-	Description  string         `gorm:"size:500;comment:模型描述" json:"description"`
-	Icon         string         `gorm:"size:50;comment:图标标识" json:"icon"`
-	UniqueFields datatypes.JSON `gorm:"type:jsonb;comment:唯一键配置，存储需要建立唯一约束的字段列表" json:"unique_fields"`
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
+	ID                uint64         `gorm:"primaryKey" json:"id"`
+	UID               string         `gorm:"uniqueIndex;size:50;not null;comment:模型唯一标识，如 host, switch" json:"uid"`
+	Name              string         `gorm:"size:100;not null;comment:显示名称，如 主机, 交换机" json:"name"`
+	Classification    string         `gorm:"size:50;not null;default:resource;comment:模型分类" json:"classification"`
+	GroupID           *uuid.UUID     `gorm:"type:uuid;index;comment:所属模型分组 ID" json:"group_id,omitempty"`
+	GroupName         string         `gorm:"column:group_name;->" json:"group_name,omitempty"`
+	GroupDisplayName  string         `gorm:"column:group_display_name;->" json:"group_display_name,omitempty"`
+	IsBuiltin         bool           `gorm:"not null;default:false;comment:是否系统内置模型" json:"is_builtin"`
+	IsMainline        bool           `gorm:"not null;default:false;comment:是否业务主线模型" json:"is_mainline"`
+	MainlineScope     string         `gorm:"size:20;not null;default:none;comment:主线作用域：none, business, global" json:"mainline_scope"`
+	MainlineLevel     *int           `gorm:"comment:主线层级" json:"mainline_level,omitempty"`
+	IsTopologyBuiltin bool           `gorm:"not null;default:false;comment:是否拓扑内置模型" json:"is_topology_builtin"`
+	MainlineParentUID *string        `gorm:"size:50;comment:主线父模型 UID" json:"mainline_parent_uid,omitempty"`
+	IsPaused          bool           `gorm:"default:false;comment:是否停用" json:"is_paused"`
+	Description       string         `gorm:"size:500;comment:模型描述" json:"description"`
+	Icon              string         `gorm:"size:50;comment:图标标识" json:"icon"`
+	UniqueFields      datatypes.JSON `gorm:"type:jsonb;comment:唯一键配置，存储需要建立唯一约束的字段列表" json:"unique_fields"`
+	CreatedAt         time.Time      `json:"created_at"`
+	UpdatedAt         time.Time      `json:"updated_at"`
+}
+
+// TableName 自定义表名
+func (DynamicModel) TableName() string {
+	return "dynamic_models"
 }
 
 // UniqueFieldConfig 唯一键配置结构
@@ -41,6 +57,8 @@ type DynamicAttribute struct {
 	IsUnique     bool           `gorm:"default:false;comment:是否单字段唯一" json:"is_unique"`
 	UniqueGroup  string         `gorm:"size:50;comment:组合唯一分组，相同分组的字段组合唯一" json:"unique_group"`
 	IsReadOnly   bool           `gorm:"default:false;comment:是否只读" json:"is_read_only"`
+	IsSystem     bool           `gorm:"not null;default:false;comment:是否系统内置字段" json:"is_system"`
+	SortOrder    int            `gorm:"not null;default:0;comment:展示排序" json:"sort_order"`
 	DefaultValue string         `gorm:"size:500;comment:默认值" json:"default_value"`
 	Placeholder  string         `gorm:"size:200;comment:输入提示" json:"placeholder"`
 	Unit         string         `gorm:"size:20;comment:单位，如 GB, 核" json:"unit"`

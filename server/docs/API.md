@@ -383,29 +383,46 @@ POST /api/v1/models/:name/attributes
 - `string`, `int`, `float`, `bool`, `datetime`
 - `enum`, `json`, `user`, `obj_ref`
 
+### 模型管理
+
+> P2 起已退役旧 `/api/v1/models/*`（A 套）端点，所有模型分组、模型定义、属性与实例均统一走 `/api/v1/model-groups` 与 `/api/v1/dynamic-models/*`（响应统一 `{code: 0, data}`）。
+
+- `GET /api/v1/model-groups` / `POST /api/v1/model-groups`：查询与创建模型分组
+- `GET /api/v1/dynamic-models` / `POST /api/v1/dynamic-models`：查询与创建模型（支持分组与主线元数据）
+- `GET /api/v1/dynamic-models/:uid` / `PUT` / `DELETE`：模型详情、更新与删除
+- `GET /api/v1/dynamic-models/:uid/attributes` / `POST` / `PUT /:field_uid` / `DELETE /:field_uid`：模型属性管理
+
 ### 实例管理
 
-#### 1. 创建实例
+#### 1. 创建 / 更新实例（支持主线实例同步）
 
 **请求**:
 ```http
-POST /api/v1/models/:name/instances
+POST /api/v1/dynamic-models/:uid/instances
+Authorization: Bearer <access_token>
+Content-Type: application/json
+
+{
+  "data": { "name": "rack-a", "sort_order": 10 },
+  "business_id": 1001,
+  "mainline_parent_ref_id": "2"
+}
+```
+
+#### 2. 列出实例
+
+**请求**:
+```http
+GET /api/v1/dynamic-models/:uid/instances?page=1&page_size=20
 Authorization: Bearer <access_token>
 ```
 
-#### 2. 批量创建实例
+#### 3. 聚合实例视图（跨内置主线 / 主机 / 动态资源）
 
 **请求**:
 ```http
-POST /api/v1/models/:name/instances/batch
-Authorization: Bearer <access_token>
-```
-
-#### 3. 列出实例
-
-**请求**:
-```http
-GET /api/v1/models/:name/instances?page=1&page_size=20
+GET /api/v1/instances?model_uid=:uid&page=1&page_size=20
+GET /api/v1/instances/:instanceKey
 Authorization: Bearer <access_token>
 ```
 
@@ -413,28 +430,9 @@ Authorization: Bearer <access_token>
 
 ## 架构说明
 
-### 数据库清理（2026-01-26）
-
-已删除未使用的表：
-- ❌ `model_relations` - 模型关系表（从未使用）
-- ❌ `instance_relations` - 实例关系表（从未使用）
-
-当前保留的表（9张）：
-- ✅ `businesses`, `business_personnel`, `business_sets`, `business_set_members`
-- ✅ `models`, `model_attributes`, `model_instances`
-- ✅ `cloud_areas`, `hosts`
-
-### 混合架构设计
-
-系统采用**静态表**和**动态模型引擎**并存的混合架构：
-
-**静态表模式**（核心实体）:
-- 业务、主机、云区域使用固定表结构
-- 优点：性能好，类型安全，查询直观
-
-**动态模型引擎**（扩展实体）:
-- 模型定义驱动，JSONB存储，分区表
-- 优点：极强扩展性，无需改表即可添加新实体
+当前表结构与演进方向请以 [ARCHITECTURE_DIRECTION.md](./ARCHITECTURE_DIRECTION.md) 为准：
+- 核心实体表：`businesses`、`sets`、`modules`、`mainline_instances`、`hosts`、`host_node_memberships`、`cloud_areas`、`resource_directories`、`auth_users` 等；
+- 统一动态模型（P2 收敛后单一事实来源）：`model_groups`、`dynamic_models`、`dynamic_attributes`、`resources`、`resource_states`、`model_unique_rules`、`association_types`、`model_associations`、`relations`、`resource_histories`（旧 A 套 `models` / `model_attributes` / 分区 `model_instances` 已退役）。
 
 ---
 

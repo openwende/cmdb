@@ -61,12 +61,10 @@ func (v *Validator) ValidateData(data map[string]interface{}) (map[string]interf
 		validated[fieldUID] = convertedValue
 	}
 
-	// 4. 检查未定义字段
-	for fieldUID := range data {
-		if _, exists := v.attributes[fieldUID]; !exists {
-			// 可选：是否允许未定义字段
-			// 这里选择忽略，也可以返回错误
-			// return nil, fmt.Errorf("未定义字段: %s", fieldUID)
+	// 4. 保留未在属性表显式定义的扩展字段（例如尚未配字段的自定义模型上的 name / sort_order）
+	for fieldUID, value := range data {
+		if _, exists := v.attributes[fieldUID]; !exists && value != nil {
+			validated[fieldUID] = value
 		}
 	}
 
@@ -78,7 +76,7 @@ func (v *Validator) validateAndConvertType(fieldUID string, value interface{}, a
 	_ = reflect.TypeOf(value).Kind().String() // 保留用于调试
 
 	switch attr.FieldType {
-	case "string":
+	case "string", "text":
 		return v.convertToString(value, fieldUID, attr.FieldName)
 
 	case "int":
@@ -259,7 +257,7 @@ func (v *Validator) validateRules(fieldUID string, value interface{}, attr types
 	}
 
 	switch attr.FieldType {
-	case "string":
+	case "string", "text":
 		return v.validateStringRules(value.(string), attr.FieldName, validators)
 	case "int":
 		return v.validateNumberRules(float64(value.(int64)), attr.FieldName, validators)

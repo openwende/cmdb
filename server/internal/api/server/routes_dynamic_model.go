@@ -20,6 +20,13 @@ func RegisterDynamicModelRoutes(router *gin.Engine, service dynamic_model.Servic
 func registerDynamicModelRoutes(router *gin.Engine, handler *handlers.DynamicModelHandler) {
 	v1 := router.Group("/api/v1")
 	{
+		// ========== 模型分组管理 ==========
+		modelGroupsAPI := v1.Group("/model-groups")
+		{
+			modelGroupsAPI.GET("", handler.ListModelGroups)
+			modelGroupsAPI.POST("", handler.CreateModelGroup)
+		}
+
 		// ========== 模型管理 ==========
 		modelsAPI := v1.Group("/dynamic-models")
 		{
