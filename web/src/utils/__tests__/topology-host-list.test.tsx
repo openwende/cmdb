@@ -62,21 +62,6 @@ vi.mock('@/api/services/business', () => ({
   reclaimTopologyHostsToPool: vi.fn(async () => ({ code: 0 })),
 }));
 
-vi.mock('@/mock/business', () => ({
-  allHosts2: [
-    {
-      host: {
-        bk_host_id: 1,
-        bk_host_innerip: '192.168.0.2',
-        bk_host_innerip_v6: '',
-        bk_cloud_id: [{ bk_inst_id: 90000001, bk_inst_name: '未分配' }],
-      },
-      module: [{ bk_module_name: 'game', topo_module_name: 'game' }],
-      set: [{ bk_set_id: 2, bk_set_name: '2' }],
-    },
-  ],
-}));
-
 vi.mock('@/store/TransferHostStore', () => ({
   useTransferHostStore: () => ({
     idleSetID: null,

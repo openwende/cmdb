@@ -177,48 +177,26 @@ func TestCORSMiddleware(t *testing.T) {
 	})
 }
 
-func TestServerV2RoutesGatedByCompatOption(t *testing.T) {
+func TestServerDoesNotMountRetiredV2Routes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	issueViewerToken := func(t *testing.T, srv *Server) string {
-		t.Helper()
-		token, err := srv.deps.jwtManager.IssueToken(
-			uuid.New(),
-			"viewer",
-			[]string{types.AuthRoleViewer},
-		)
-		require.NoError(t, err)
-		return token
+	srv := New(newTestConfig(t), newTestDatabase(t), Options{})
+	for _, route := range srv.router.Routes() {
+		require.NotContains(t, route.Path, "/api/v2")
 	}
 
-	t.Run("disabled by default", func(t *testing.T) {
-		srv := New(newTestConfig(t), newTestDatabase(t), Options{})
-		require.Nil(t, srv.deps.resourceGraphHandler)
+	token, err := srv.deps.jwtManager.IssueToken(
+		uuid.New(),
+		"viewer",
+		[]string{types.AuthRoleViewer},
+	)
+	require.NoError(t, err)
 
-		for _, route := range srv.router.Routes() {
-			require.NotContains(t, route.Path, "/api/v2")
-		}
-
-		req := httptest.NewRequest(http.MethodGet, "/api/v2/types", nil)
-		req.Header.Set("Authorization", "Bearer "+issueViewerToken(t, srv))
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, req)
-		require.Equal(t, http.StatusNotFound, rec.Code)
-	})
-
-	t.Run("enabled when compat flag is true", func(t *testing.T) {
-		srv := New(newTestConfig(t), newTestDatabase(t), Options{EnableCompatV2Routes: true})
-		require.NotNil(t, srv.deps.resourceGraphHandler)
-
-		found := false
-		for _, route := range srv.router.Routes() {
-			if route.Path == "/api/v2/types" && route.Method == http.MethodGet {
-				found = true
-				break
-			}
-		}
-		require.True(t, found, "expected GET /api/v2/types to be registered when compat v2 is enabled")
-	})
+	req := httptest.NewRequest(http.MethodGet, "/api/v2/types", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	require.Equal(t, http.StatusNotFound, rec.Code)
 }
 
 func TestServerHealthReportsBuildVersion(t *testing.T) {

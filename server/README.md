@@ -39,6 +39,5 @@ See the [deployment guide](deploy/README.md) for production setups.
 These documents are in Chinese; English translations are planned.
 
 - [Architecture direction and decisions](docs/ARCHITECTURE_DIRECTION.md)
-- [Architecture](docs/ARCHITECTURE.md)
 - [API reference](docs/API.md)
-- [Roadmap](docs/ROADMAP.md)
+- [API response standard](docs/API_RESPONSE_STANDARD.md)

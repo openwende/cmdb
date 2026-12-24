@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Drawer, Table } from 'antd';
 import { useTranslation } from 'react-i18next';
 import './style.css';
@@ -17,9 +17,18 @@ interface OperationDetailsProps {
   data: DeleteHistoryItem;
 }
 
+const formatSnapshotValue = (value: unknown): string => {
+  if (value === null || value === undefined || value === '') {
+    return '--';
+  }
+  if (typeof value === 'object') {
+    return JSON.stringify(value);
+  }
+  return String(value);
+};
+
 const OperationDetails: React.FC<OperationDetailsProps> = ({ visible, onClose, data }) => {
   const { t } = useTranslation();
-  // table scroll height: window height - 292
   const [tableY, setTableY] = React.useState<number>(() => window.innerHeight - 292);
 
   useEffect(() => {
@@ -28,15 +37,10 @@ const OperationDetails: React.FC<OperationDetailsProps> = ({ visible, onClose, d
     return () => window.removeEventListener('resize', handler);
   }, []);
 
-  useEffect(() => {
-    // TODO: api
-  }, [data]);
-
-  // Top meta info blocks
   const metaList = [
     {
       label: t('resource.operation.meta.business'),
-      value: t('resource.operation.values.noBusiness'),
+      value: data.biz_name || t('resource.operation.values.noBusiness'),
     },
     { label: t('resource.operation.meta.object'), value: t('resource.operation.values.host') },
     { label: t('resource.operation.meta.action'), value: t('resource.operation.values.delete') },
@@ -50,11 +54,21 @@ const OperationDetails: React.FC<OperationDetailsProps> = ({ visible, onClose, d
     { label: t('resource.operation.meta.user'), value: data.user },
   ];
 
-  const detailRows: DetailRow[] = hostDetailAttrs.map((attr, idx) => ({
-    key: `${idx}`,
-    attr: t(attr),
-    before: '--',
-  }));
+  const detailRows: DetailRow[] = useMemo(() => {
+    const preData = data.pre_data;
+    if (preData && Object.keys(preData).length > 0) {
+      return Object.entries(preData).map(([key, value]) => ({
+        key,
+        attr: key,
+        before: formatSnapshotValue(value),
+      }));
+    }
+    return hostDetailAttrs.map((attr, idx) => ({
+      key: `${idx}`,
+      attr: t(attr),
+      before: '--',
+    }));
+  }, [data.pre_data, t]);
 
   const columns = [
     {

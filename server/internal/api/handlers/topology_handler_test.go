@@ -20,7 +20,6 @@ import (
 	"github.com/openwende/cmdb/server/internal/core/host_membership"
 	"github.com/openwende/cmdb/server/internal/core/mainline"
 	"github.com/openwende/cmdb/server/internal/core/topology"
-	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/internal/types"
 )
 
@@ -256,7 +255,6 @@ func setupTopologyHandlerTestDB(t *testing.T) *gorm.DB {
 		created_by TEXT,
 		UNIQUE (host_id, node_kind, node_id, relation_type)
 	)`).Error)
-	require.NoError(t, storage.MigrateResourceGraphTables(db))
 
 	return db
 }

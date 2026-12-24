@@ -1,8 +1,8 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Drawer, Form, Input, Select, Button, Collapse } from 'antd';
 import { useAppMessage } from '@/utils/message';
 import { useTranslation } from 'react-i18next';
-import { userListMock } from '@/mock/resource';
+import { listUserDirectory, type AuthUserOption } from '@/api/services/auth';
 import ConfirmModal from '@/components/common/ConfirmModal';
 import { createBusiness } from '@/api';
 import { LIFECYCLE_OPTIONS, LANGUAGE_OPTIONS } from '@/pages/Resource/constants';
@@ -35,10 +35,9 @@ const ModifyDrawer: React.FC<DrawerProps> = ({ visible, type, onClose, onSuccess
   const { isMobile } = useResponsive();
   const message = useAppMessage();
   const refreshBusinessData = useBusinessStore((state) => state.loadBusinessData);
-  const [lang, setLang] = useState<string>('chinese');
+  const [users, setUsers] = useState<AuthUserOption[]>([]);
   const [searchOptions, setSearchOptions] = useState<{ value: string; label: string }[]>([]);
   const [isSearching, setIsSearching] = useState<boolean>(false);
-  const searchTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [form] = Form.useForm();
   const [showModal, setShowModal] = useState<boolean>(false);
   // Using in edit mode
@@ -68,57 +67,69 @@ const ModifyDrawer: React.FC<DrawerProps> = ({ visible, type, onClose, onSuccess
     return isEditMode(type) && !selectedFields.includes(fieldName);
   };
 
-  // Limit the frequency of search requests
-  const debounceSearch = (val: string) => {
-    setSearchOptions([]);
+  const buildUserOptions = useCallback(
+    (keyword: string, sourceUsers: AuthUserOption[] = users) => {
+      const trimmed = keyword.trim().toLowerCase();
+      const filtered = trimmed
+        ? sourceUsers.filter(
+            (u) =>
+              u.username.toLowerCase().includes(trimmed) ||
+              u.display_name.toLowerCase().includes(trimmed),
+          )
+        : sourceUsers;
 
-    if (searchTimerRef.current) {
-      clearTimeout(searchTimerRef.current);
-    }
+      return filtered.map((u) => ({
+        value: u.username,
+        label:
+          u.display_name && u.display_name !== u.username
+            ? `${u.display_name} (${u.username})`
+            : u.username,
+      }));
+    },
+    [users],
+  );
 
-    setIsSearching(true);
-
-    searchTimerRef.current = setTimeout(() => {
-      setSearchOptions(buildUserOptions(val, lang));
-      setIsSearching(false);
-    }, 300);
-  };
-
-  const buildUserOptions = (keyword: string, lang: string) => {
-    const isChineseLang = lang === languageOptions[0].value;
-
-    const filtered = keyword
-      ? userListMock.filter((u) => {
-          const name = isChineseLang ? u.chinese_name : u.english_name;
-          return name.toLowerCase().includes(keyword.toLowerCase());
-        })
-      : userListMock;
-
-    return filtered.map((u) => {
-      const name = isChineseLang ? u.chinese_name : u.english_name;
-      return { value: name, label: name };
-    });
-  };
-
-  // 下拉框打开时展示全量用户
   const handleDropdownOpen = (open: boolean) => {
     if (open) {
-      setSearchOptions(buildUserOptions('', lang));
+      setSearchOptions(buildUserOptions(''));
     }
   };
 
   const handleSearch = (val: string) => {
-    debounceSearch(val);
+    setSearchOptions(buildUserOptions(val));
   };
 
-  // Clear the timer when the component unmounts
   useEffect(() => {
-    return () => {
-      if (searchTimerRef.current) {
-        clearTimeout(searchTimerRef.current);
+    if (!visible) {
+      return;
+    }
+
+    let cancelled = false;
+    const loadDirectory = async () => {
+      setIsSearching(true);
+      try {
+        const resp = await listUserDirectory();
+        if (!cancelled) {
+          const items = resp?.items ?? [];
+          setUsers(items);
+          setSearchOptions(buildUserOptions('', items));
+        }
+      } catch {
+        if (!cancelled) {
+          setUsers([]);
+          setSearchOptions([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsSearching(false);
+        }
       }
     };
-  }, []);
+    void loadDirectory();
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, buildUserOptions]);
 
   useEffect(() => {
     if (visible) {
@@ -131,7 +142,6 @@ const ModifyDrawer: React.FC<DrawerProps> = ({ visible, type, onClose, onSuccess
           lifecycle: lifecycleOptions[1].value,
           timezone: defaultTimeZone,
         });
-        setLang(languageOptions[0].value);
       }
     }
   }, [visible, type, form, languageOptions, lifecycleOptions]);
@@ -196,8 +206,8 @@ const ModifyDrawer: React.FC<DrawerProps> = ({ visible, type, onClose, onSuccess
       }
       onSuccess();
       handleConfirmClose();
-    } catch (error) {
-      console.log(error);
+    } catch {
+      // Ant Design Form validation errors are rendered inline on fields.
     }
   };
 
@@ -308,7 +318,6 @@ const ModifyDrawer: React.FC<DrawerProps> = ({ visible, type, onClose, onSuccess
                   >
                     <Select
                       placeholder={t('resource.business.modify.placeholders.language')}
-                      onChange={setLang}
                       options={languageOptions}
                       disabled={isFieldDisabled('language')}
                       className="select-input"

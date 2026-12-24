@@ -37,6 +37,5 @@ make dev              # 以 debug 模式运行服务，监听 :8080
 ## 文档
 
 - [架构方向与决策](docs/ARCHITECTURE_DIRECTION.md)
-- [系统架构](docs/ARCHITECTURE.md)
 - [API 参考](docs/API.md)
-- [路线图](docs/ROADMAP.md)
+- [API 响应格式规范](docs/API_RESPONSE_STANDARD.md)

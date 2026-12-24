@@ -313,3 +313,65 @@ func TestAuthUpdateUserRejectsSelfDemotion(t *testing.T) {
 
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
+
+func TestAuthListUserOptionsAllowsAuthenticatedAndExcludesDisabled(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, middleware := newTestAuthStack(t)
+
+	router := gin.New()
+	router.Use(middleware.ProtectAPI())
+	router.GET("/api/v1/auth/user-options", handler.ListUserOptions)
+	adminAPI := router.Group("/api/v1/auth/users")
+	adminAPI.Use(middleware.RequireAdmin())
+	adminAPI.POST("", handler.CreateUser)
+	adminAPI.PUT("/:id", handler.UpdateUser)
+
+	adminID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	adminToken, err := middleware.Manager().IssueToken(adminID, "admin", []string{"admin"})
+	require.NoError(t, err)
+
+	createBody, err := json.Marshal(types.AuthCreateUserRequest{
+		Username:    "disabled_user",
+		DisplayName: "Disabled User",
+		Password:    "disabled123456",
+		Role:        types.AuthRoleViewer,
+	})
+	require.NoError(t, err)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/users", bytes.NewReader(createBody))
+	createReq.Header.Set("Authorization", "Bearer "+adminToken)
+	createReq.Header.Set("Content-Type", "application/json")
+	createRec := httptest.NewRecorder()
+	router.ServeHTTP(createRec, createReq)
+	require.Equal(t, http.StatusCreated, createRec.Code)
+
+	var created types.AuthManagedUser
+	require.NoError(t, json.Unmarshal(createRec.Body.Bytes(), &created))
+
+	disableBody, err := json.Marshal(types.AuthUpdateUserRequest{
+		DisplayName: "Disabled User",
+		Status:      types.AuthUserStatusDisabled,
+		Role:        types.AuthRoleViewer,
+	})
+	require.NoError(t, err)
+	disableReq := httptest.NewRequest(http.MethodPut, "/api/v1/auth/users/"+created.ID.String(), bytes.NewReader(disableBody))
+	disableReq.Header.Set("Authorization", "Bearer "+adminToken)
+	disableReq.Header.Set("Content-Type", "application/json")
+	disableRec := httptest.NewRecorder()
+	router.ServeHTTP(disableRec, disableReq)
+	require.Equal(t, http.StatusOK, disableRec.Code)
+
+	viewerToken, err := middleware.Manager().IssueToken(uuid.New(), "viewer", []string{types.AuthRoleViewer})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/user-options", nil)
+	req.Header.Set("Authorization", "Bearer "+viewerToken)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp types.AuthUserOptionsResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.GreaterOrEqual(t, resp.Total, 3)
+	for _, item := range resp.Items {
+		require.NotEqual(t, "disabled_user", item.Username)
+	}
+}

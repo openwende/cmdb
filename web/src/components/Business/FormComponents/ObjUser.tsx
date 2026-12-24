@@ -1,14 +1,17 @@
-/**
- * ObjUser - User selector component
- * Corresponds to bk-cmdb's objuser type (user selection)
- */
-
-import React, { useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { Select, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { listUserDirectory, type AuthUserOption } from '@/api/services/auth';
 import { FormComponentProps, SelectOption } from './index';
-import { userListMock } from '@/mock/resource';
 import './styles.css';
+
+const formatUserOption = (user: AuthUserOption): SelectOption => ({
+  label:
+    user.display_name && user.display_name !== user.username
+      ? `${user.display_name} (${user.username})`
+      : user.username,
+  value: user.username,
+});
 
 const ObjUser: React.FC<FormComponentProps> = ({
   value,
@@ -16,41 +19,50 @@ const ObjUser: React.FC<FormComponentProps> = ({
   placeholder,
   disabled = false,
 }) => {
-  const [searchOptions, setSearchOptions] = useState<Array<SelectOption>>([]);
-  const [isSearching, setIsSearching] = useState(false);
+  const [users, setUsers] = useState<AuthUserOption[]>([]);
+  const [keyword, setKeyword] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
   const { t } = useTranslation();
 
-  // Handle search when user types
-  const handleSearch = useCallback(async (searchValue: string) => {
-    if (!searchValue || searchValue.length < 1) {
-      setSearchOptions([]);
-      return;
-    }
-
-    setIsSearching(true);
-    try {
-      // await new Promise(resolve => setTimeout(resolve, 300));
-
-      // Filter users based on search value (search both chinese and english names)
-      const filteredUsers = userListMock.filter(
-        (user) =>
-          user.chinese_name.toLowerCase().includes(searchValue.toLowerCase()) ||
-          user.english_name.toLowerCase().includes(searchValue.toLowerCase()),
-      );
-
-      const options = filteredUsers.map((user) => ({
-        label: user.chinese_name,
-        value: user.chinese_name,
-      }));
-
-      setSearchOptions(options);
-    } catch (error) {
-      console.error(error);
-      setSearchOptions([]);
-    } finally {
-      setIsSearching(false);
-    }
+  useEffect(() => {
+    let cancelled = false;
+    const loadUsers = async () => {
+      setIsLoading(true);
+      try {
+        const resp = await listUserDirectory();
+        if (!cancelled) {
+          setUsers(resp?.items ?? []);
+        }
+      } catch {
+        if (!cancelled) {
+          setUsers([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    };
+    void loadUsers();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const handleSearch = useCallback((searchValue: string) => {
+    setKeyword(searchValue.trim().toLowerCase());
+  }, []);
+
+  const searchOptions = useMemo(() => {
+    const filtered = keyword
+      ? users.filter(
+          (user) =>
+            user.username.toLowerCase().includes(keyword) ||
+            user.display_name.toLowerCase().includes(keyword),
+        )
+      : users;
+    return filtered.map(formatUserOption);
+  }, [users, keyword]);
 
   return (
     <Select
@@ -65,7 +77,7 @@ const ObjUser: React.FC<FormComponentProps> = ({
       disabled={disabled}
       style={{ width: '100%' }}
       notFoundContent={
-        isSearching ? <Spin size="small" /> : t('common.components.formComponents.noMatchPersonnel')
+        isLoading ? <Spin size="small" /> : t('common.components.formComponents.noMatchPersonnel')
       }
     />
   );

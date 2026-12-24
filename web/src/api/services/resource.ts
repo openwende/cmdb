@@ -192,3 +192,37 @@ export interface InstanceStatistics {
 export const getInstanceStatistics = (): Promise<{ code: number; data: InstanceStatistics }> => {
   return axios.get('/v1/instances/statistics');
 };
+
+export interface CloudAreaItem {
+  id: string;
+  name: string;
+  identifier: string;
+  type: string;
+  description?: string | null;
+  cloud_vendor?: string | null;
+  vpc_id?: string | null;
+  region?: string | null;
+}
+
+export interface CloudAreaListResponse {
+  code: number;
+  data: {
+    items: CloudAreaItem[];
+    pagination: {
+      page: number;
+      page_size: number;
+      total: number;
+      total_page: number;
+    };
+  };
+  message?: string;
+}
+
+export const listCloudAreas = (params?: {
+  page?: number;
+  page_size?: number;
+}): Promise<CloudAreaListResponse> => {
+  return axios.get('/v1/cloud-areas', {
+    params: { page: 1, page_size: 200, ...params },
+  });
+};

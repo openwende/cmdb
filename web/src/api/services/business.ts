@@ -355,6 +355,22 @@ export const listServiceCategories = async (
   });
 };
 
+export interface ServiceTemplateRecord {
+  id: number;
+  name: string;
+  business_id: number;
+  service_type?: string;
+  description?: string;
+}
+
+export const listServiceTemplates = async (
+  businessId: number,
+): Promise<{ code: number; data: ServiceTemplateRecord[]; message?: string }> => {
+  return axios.get('/v1/service-templates', {
+    params: { business_id: businessId },
+  });
+};
+
 export const getResourceDirectoryTree = async (): Promise<{
   code: number;
   data: ResourceDirectoryTreeNode[];

@@ -76,9 +76,8 @@ browser ──▶ web ──▶ server ──▶ PostgreSQL
 The design documents below are in Chinese; English translations are planned.
 
 - [Architecture direction and decisions](server/docs/ARCHITECTURE_DIRECTION.md)
-- [Architecture](server/docs/ARCHITECTURE.md)
 - [API reference](server/docs/API.md)
-- [Roadmap](server/docs/ROADMAP.md)
+- [API response standard](server/docs/API_RESPONSE_STANDARD.md)
 
 ## Contributing
 

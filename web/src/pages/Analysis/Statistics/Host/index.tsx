@@ -2,49 +2,77 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Row, Col, message, Tooltip } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { PlusSquareOutlined } from '@ant-design/icons';
-import dayjs from 'dayjs';
+import dayjs, { type Dayjs } from 'dayjs';
 import { ChartContainer, PieChart, BarChart, LineChart, ChartFilters } from '../components/Charts';
 import EditorModal, { SelectOption } from '../components/ChartEditorModal';
 import ConfirmModal from '@/components/common/ConfirmModal';
-import { mockChartData, mockChartDetailData } from '@/mock/Analysis';
 import { getHostStatistics } from '@/api/services/resource';
-import { dynamicGroupCondition } from '@/mock/business';
+import { listAuditLogs } from '@/api/services/audit';
+import { searchObjectAttribute } from '@/api/services/business';
 import { ChartConfig, ChartItem, ChartSourceType } from '../../Types';
 import { ModalMode, ChartType, ChartMoveDirection } from '@/pages/Analysis/Types';
 import { PROPERTY_TYPES } from '@/pages/Business/constants';
 import { X_AXIS_COUNT_MAX } from '../components/Charts/constants';
+import { BUILTIN_HOST_CHARTS } from '../builtinCharts';
 import './style.css';
 
-// Built-in chart IDs for host statistics
-const BUILTIN_CHART_IDS = [3, 4, 5, 6];
+type PieDatum = { type: string; value: number };
+type BarDatum = { category: string; value: number; type?: string };
+type LineDatum = { date: string; value: number };
+type ChartDatum = PieDatum | BarDatum | LineDatum;
+
+const toPieData = (items: ChartDatum[]): PieDatum[] =>
+  items.map((item) => ({
+    type: 'type' in item && item.type ? item.type : 'category' in item ? item.category : '',
+    value: item.value,
+  }));
+
+const toBarData = (items: ChartDatum[]): BarDatum[] =>
+  items.map((item) => ({
+    category:
+      'category' in item
+        ? item.category
+        : 'type' in item && item.type
+          ? item.type
+          : 'date' in item
+            ? item.date
+            : '',
+    value: item.value,
+    ...('type' in item && item.type ? { type: item.type } : {}),
+  }));
+
+const toLineData = (items: ChartDatum[]): LineDatum[] =>
+  items.map((item) => ({
+    date: 'date' in item ? item.date : 'category' in item ? item.category : '',
+    value: item.value,
+  }));
+
+const BUILTIN_CHART_IDS = BUILTIN_HOST_CHARTS.map((item) => item.configId);
 const HOST_CHART_NAME_KEYS: Record<number, string> = {
   3: 'analysis.statistics.chartNames.host.osType',
   4: 'analysis.statistics.chartNames.host.business',
   5: 'analysis.statistics.chartNames.host.cloudArea',
   6: 'analysis.statistics.chartNames.host.hostCountTrend',
 };
-const HOST_SAMPLE_CATEGORY_KEYS: Record<number, Record<string, string>> = {
-  4: {
-    蓝鲸: 'analysis.statistics.sampleData.hostBusiness.blueking',
-    财务系统: 'analysis.statistics.sampleData.hostBusiness.financeSystem',
-    官网业务: 'analysis.statistics.sampleData.hostBusiness.officialSiteBusiness',
-    人力资源业务: 'analysis.statistics.sampleData.hostBusiness.hrBusiness',
-    小程序业务: 'analysis.statistics.sampleData.hostBusiness.miniProgramBusiness',
-    电商渠道系统: 'analysis.statistics.sampleData.hostBusiness.ecommerceChannelSystem',
-    人力资源系统: 'analysis.statistics.sampleData.hostBusiness.hrSystem',
-  },
-  5: {
-    未分配: 'analysis.statistics.sampleData.cloudArea.unassigned',
-  },
-};
-// Excluded dimension IDs for host statistics
-const EXCLUDED_DIMENSION_IDS = [13, 14, 23, 40];
 
 const HostStatistics: React.FC = () => {
   const { t } = useTranslation();
-  const [charts, setCharts] = useState<ChartItem[]>([]);
-  const [chartDatas, setChartDatas] = useState<Record<number, any[]>>({});
-  const [timeRange, setTimeRange] = useState(() => {
+  const [charts, setCharts] = useState<ChartItem[]>(() =>
+    BUILTIN_HOST_CHARTS.map((config, index) => ({
+      id: `host-chart-${config.configId}`,
+      configId: config.configId,
+      type: config.chartType,
+      name: config.name,
+      source: ChartSourceType.Builtin,
+      xAxisCount: config.xAxisCount,
+      order: index + 1,
+      width: config.width,
+      stacked: Boolean(config.stacked),
+    })),
+  );
+  const [chartDatas, setChartDatas] = useState<Record<number, ChartDatum[]>>({});
+  const [statDimsOptions, setStatDimsOptions] = useState<SelectOption[]>([]);
+  const [timeRange, setTimeRange] = useState<Dayjs[]>(() => {
     const end = dayjs();
     const start = end.subtract(6, 'day');
     return [start, end];
@@ -56,39 +84,72 @@ const HostStatistics: React.FC = () => {
   const [deletingChartId, setDeletingChartId] = useState<string>();
 
   useEffect(() => {
-    // TODO: api
-    const hostCharts: ChartItem[] = mockChartData.host.map((config, index) => ({
-      id: `host-chart-${config.config_id}`,
-      configId: config.config_id,
-      type: (config.chart_type || ChartType.Line) as ChartType,
-      name: config.name,
-      source: BUILTIN_CHART_IDS.includes(config.config_id)
-        ? ChartSourceType.Builtin
-        : ChartSourceType.Custom,
-      xAxisCount: config.x_axis_count,
-      order: index + 1,
-      width: parseInt(config.width),
-      // Instance change statistics is stacked chart
-      stacked: config.config_id === 8,
-    }));
-    setCharts(hostCharts);
+    let cancelled = false;
+    const loadDimensions = async () => {
+      try {
+        const attrs = await searchObjectAttribute('host');
+        if (!cancelled) {
+          setStatDimsOptions(
+            attrs
+              .filter((attr) => attr.bk_property_type === PROPERTY_TYPES.ENUM)
+              .map((attr) => ({
+                value: attr.bk_property_id,
+                label: attr.bk_property_name,
+              })),
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setStatDimsOptions([]);
+        }
+      }
+    };
+    void loadDimensions();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     const loadChartData = async () => {
-      // 内置主机分布图(OS/业务/管控区域)接真实聚合统计；趋势(6)与自定义图暂用示例数据
-      const next: Record<number, any[]> = { ...mockChartDetailData };
-      try {
-        const { data } = await getHostStatistics();
-        if (data) {
-          next[3] = (data.by_os_type || []).map((b) => ({ type: b.name, value: b.count }));
-          next[4] = (data.by_business || []).map((b) => ({ category: b.name, value: b.count }));
-          next[5] = (data.by_cloud_area || []).map((b) => ({ category: b.name, value: b.count }));
-        }
-      } catch (error) {
-        console.error('Failed to load host statistics:', error);
+      const next: Record<number, ChartDatum[]> = { 3: [], 4: [], 5: [], 6: [] };
+      const [startDate, endDate] =
+        timeRange.length === 2
+          ? [timeRange[0].format('YYYY-MM-DD'), timeRange[1].format('YYYY-MM-DD')]
+          : [undefined, undefined];
+
+      const [statsResult, auditResult] = await Promise.allSettled([
+        getHostStatistics(),
+        listAuditLogs({
+          audit_type: 'host',
+          start_time: startDate,
+          end_time: endDate,
+          page: 1,
+          page_size: 200,
+        }),
+      ]);
+
+      if (statsResult.status === 'fulfilled' && statsResult.value?.data) {
+        const { data } = statsResult.value;
+        next[3] = (data.by_os_type || []).map((b) => ({ type: b.name, value: b.count }));
+        next[4] = (data.by_business || []).map((b) => ({ category: b.name, value: b.count }));
+        next[5] = (data.by_cloud_area || []).map((b) => ({ category: b.name, value: b.count }));
       }
+
+      if (auditResult.status === 'fulfilled' && auditResult.value?.data?.info) {
+        const countsByDate = new Map<string, number>();
+        for (const item of auditResult.value.data.info) {
+          const day = String(item.operation_time || '').slice(0, 10);
+          if (day) {
+            countsByDate.set(day, (countsByDate.get(day) ?? 0) + 1);
+          }
+        }
+        next[6] = Array.from(countsByDate.entries())
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([date, value]) => ({ date, value }));
+      }
+
       if (!cancelled) {
         setChartDatas(next);
       }
@@ -97,7 +158,7 @@ const HostStatistics: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [charts]);
+  }, [charts, timeRange]);
 
   const getChartDisplayName = useCallback(
     (chart: Pick<ChartItem, 'configId' | 'name'>) => {
@@ -107,48 +168,28 @@ const HostStatistics: React.FC = () => {
     [t],
   );
 
-  const translateChartData = useCallback(
-    (configId: number, data: any[] = []) =>
-      data.map((item) => {
-        const categoryKey = HOST_SAMPLE_CATEGORY_KEYS[configId]?.[item.category];
-
-        return {
-          ...item,
-          category: categoryKey ? t(categoryKey) : item.category,
-        };
-      }),
-    [t],
-  );
-
-  // Host statistics object options Built-in options
   const builtInOptions = useMemo(() => {
-    return charts
-      .filter((chart) => BUILTIN_CHART_IDS.includes(chart.configId))
-      .map((chart) => ({
-        value: chart.configId,
+    return BUILTIN_HOST_CHARTS.map((config, index) => {
+      const chart: ChartItem = {
+        id: `host-chart-${config.configId}`,
+        configId: config.configId,
+        type: config.chartType,
+        name: config.name,
+        source: ChartSourceType.Builtin,
+        xAxisCount: config.xAxisCount,
+        order: index + 1,
+        width: config.width,
+        stacked: Boolean(config.stacked),
+      };
+      return {
+        value: config.configId,
         label: getChartDisplayName(chart),
-        // Check if already exists
-        disabled: charts.some((c) => c.configId === chart.configId),
+        disabled: charts.some((c) => c.configId === config.configId),
         chartData: chart,
-      }));
+      };
+    });
   }, [charts, getChartDisplayName]);
 
-  // Host statistics dimension options
-  const statDimsOptions = useMemo((): SelectOption[] => {
-    // TODO: api
-    return dynamicGroupCondition
-      .filter(
-        (item) =>
-          item.bk_property_type === PROPERTY_TYPES.ENUM &&
-          !EXCLUDED_DIMENSION_IDS.includes(item.id),
-      )
-      .map((item) => ({
-        value: item.bk_property_id,
-        label: item.bk_property_name,
-      }));
-  }, []);
-
-  // Calculate max x-axis count for editing
   const maxXAxisCount = useMemo(() => {
     if (modalMode === ModalMode.Edit && editingChart) {
       const actualDataLength = chartDatas[editingChart.configId]?.length || 0;
@@ -157,9 +198,10 @@ const HostStatistics: React.FC = () => {
     return X_AXIS_COUNT_MAX;
   }, [modalMode, editingChart, chartDatas]);
 
-  const handleTimeRangeChange = (dates: any) => {
-    // TODO: api
-    setTimeRange(dates);
+  const handleTimeRangeChange = (dates: Dayjs[] | null) => {
+    if (dates && dates.length === 2) {
+      setTimeRange(dates);
+    }
   };
 
   const handleAdd = () => {
@@ -185,7 +227,6 @@ const HostStatistics: React.FC = () => {
   const handleConfirmDelete = () => {
     if (deletingChartId) {
       const newCharts = charts.filter((c) => c.id !== deletingChartId);
-      // Re-order
       newCharts.forEach((chart, index) => {
         chart.order = index + 1;
       });
@@ -209,13 +250,11 @@ const HostStatistics: React.FC = () => {
     const targetIndex = direction === ChartMoveDirection.Up ? currentIndex - 1 : currentIndex + 1;
 
     if (targetIndex >= 0 && targetIndex < charts.length) {
-      // Swap positions
       [newCharts[currentIndex], newCharts[targetIndex]] = [
         newCharts[targetIndex],
         newCharts[currentIndex],
       ];
 
-      // Update order
       newCharts.forEach((chart, index) => {
         chart.order = index + 1;
       });
@@ -230,29 +269,27 @@ const HostStatistics: React.FC = () => {
   };
 
   const handleModalSubmit = (formData: ChartConfig) => {
-    // TODO: api
     if (modalMode === ModalMode.Add) {
-      // Add new chart
+      const configId = formData.configId || Date.now();
       const newChart: ChartItem = {
-        id: `host-chart-${Date.now()}`,
-        configId: formData.configId || Date.now(),
+        id: `host-chart-${configId}`,
+        configId,
         type: formData.chartType as ChartType,
         name: formData.name,
-        source: formData.source,
+        source: BUILTIN_CHART_IDS.includes(configId) ? ChartSourceType.Builtin : formData.source,
         xAxisCount: formData.xAxisCount,
         order: charts.length + 1,
-        width: parseInt(formData.width),
+        width: parseInt(formData.width, 10),
         stacked: false,
       };
       setCharts([...charts, newChart]);
       message.success(t('analysis.statistics.messages.addSuccess'));
     } else {
-      // Edit chart
       const newCharts = charts.map((chart) => {
         if (chart.id === editingChart?.id) {
           return {
             ...chart,
-            width: parseInt(formData.width),
+            width: parseInt(formData.width, 10),
             xAxisCount: formData.xAxisCount,
           };
         }
@@ -266,15 +303,15 @@ const HostStatistics: React.FC = () => {
   };
 
   const renderChart = (chart: ChartItem) => {
-    const data = translateChartData(chart.configId, chartDatas[chart.configId] || []);
+    const data = chartDatas[chart.configId] || [];
 
     switch (chart.type) {
       case ChartType.Pie:
-        return <PieChart data={data} />;
+        return <PieChart data={toPieData(data)} />;
       case ChartType.Bar:
-        return <BarChart data={data} stacked={chart.stacked} />;
+        return <BarChart data={toBarData(data)} stacked={chart.stacked} />;
       case ChartType.Line:
-        return <LineChart data={data} />;
+        return <LineChart data={toLineData(data)} />;
       default:
         return <div>{t('analysis.statistics.chart.unknownType')}</div>;
     }
@@ -287,11 +324,6 @@ const HostStatistics: React.FC = () => {
         <Tooltip title={t('analysis.statistics.modal.addHostChart')}>
           <PlusSquareOutlined className="add-icon" onClick={handleAdd} />
         </Tooltip>
-      </div>
-
-      <div className="sample-data-notice">
-        <span className="sample-data-badge">{t('analysis.statistics.sampleDataBadge')}</span>
-        <span className="sample-data-tip">{t('analysis.statistics.sampleDataTipHost')}</span>
       </div>
 
       <Row gutter={[24, 24]}>

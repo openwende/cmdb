@@ -74,9 +74,8 @@ docker compose --profile ai up -d --build
 ## 文档
 
 - [架构方向与决策](server/docs/ARCHITECTURE_DIRECTION.md)
-- [系统架构](server/docs/ARCHITECTURE.md)
 - [API 参考](server/docs/API.md)
-- [路线图](server/docs/ROADMAP.md)
+- [API 响应格式规范](server/docs/API_RESPONSE_STANDARD.md)
 
 ## 参与贡献
 

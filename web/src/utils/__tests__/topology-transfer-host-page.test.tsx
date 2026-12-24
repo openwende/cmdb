@@ -67,12 +67,6 @@ vi.mock('@/store/TransferHostStore', () => ({
   }),
 }));
 
-vi.mock('@/mock/business', () => ({
-  transferTarget: { nodes: [] },
-  transferWithClearServiceInstance: [],
-  allHosts2: [],
-}));
-
 vi.mock('antd', () => ({
   Button: ({ children, onClick, disabled }: any) => (
     <button type="button" onClick={onClick} disabled={disabled}>

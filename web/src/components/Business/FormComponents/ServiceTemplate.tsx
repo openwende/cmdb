@@ -1,12 +1,8 @@
-/**
- * ServiceTemplate - Service template selector component
- * Corresponds to bk-cmdb's service-template type (service template selection for dynamic groups)
- */
-
 import React, { useState, useEffect } from 'react';
 import { Select } from 'antd';
+import { listServiceTemplates, type ServiceTemplateRecord } from '@/api/services/business';
+import { useBusinessStore } from '@/store/BusinessStore';
 import { FormComponentProps } from './index';
-import { serviceTemplate } from '@/mock/business';
 import './styles.css';
 
 const { Option } = Select;
@@ -17,20 +13,33 @@ const ServiceTemplate: React.FC<FormComponentProps> = ({
   placeholder,
   disabled = false,
 }) => {
-  const [templates, setTemplates] = useState<any[]>([]);
+  const currentBusinessId = useBusinessStore((state) => state.currentBusiness?.id);
+  const [templates, setTemplates] = useState<ServiceTemplateRecord[]>([]);
 
   useEffect(() => {
-    fetchTemplates();
-  }, []);
-
-  const fetchTemplates = async () => {
-    try {
-      // TODO: api
-      setTemplates(serviceTemplate);
-    } catch (error) {
-      console.error(error);
+    if (!currentBusinessId) {
+      setTemplates([]);
+      return;
     }
-  };
+
+    let cancelled = false;
+    const fetchTemplates = async () => {
+      try {
+        const resp = await listServiceTemplates(currentBusinessId);
+        if (!cancelled) {
+          setTemplates(Array.isArray(resp?.data) ? resp.data : []);
+        }
+      } catch {
+        if (!cancelled) {
+          setTemplates([]);
+        }
+      }
+    };
+    void fetchTemplates();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentBusinessId]);
 
   return (
     <Select

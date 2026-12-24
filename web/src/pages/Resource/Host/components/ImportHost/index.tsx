@@ -24,7 +24,7 @@ import {
 import * as XLSX from 'xlsx';
 import { useTranslation } from 'react-i18next';
 import { HostUniqueKey, hostUniqueOptions } from '@/pages/Resource/constants';
-import { modelListMock } from '@/mock/resource';
+import { listModelAssociations } from '@/api/services/modelRelation';
 import {
   batchCreateHosts,
   addHostsToPoolDirectory,
@@ -74,7 +74,6 @@ const ImportHost: React.FC<ImportHostProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [importRelated, setImportRelated] = useState(false);
   const [uniqueKey, setUniqueKey] = useState<HostUniqueKey>(hostUniqueOptions[0].value);
-  // Mock related models data (empty for now)
   const [modelList, setModelList] = useState<RelatedModelRow[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const [importStatus, setImportStatus] = useState<ImportStatus>(ImportStatus.None);
@@ -86,10 +85,36 @@ const ImportHost: React.FC<ImportHostProps> = ({
   ];
 
   useEffect(() => {
-    if (step === Step.Two && modelList.length === 0) {
-      setModelList(modelListMock);
+    if (step !== Step.Two || !importRelated) {
+      return;
     }
-  }, [modelList.length, step]);
+
+    let cancelled = false;
+    const loadRelatedModels = async () => {
+      try {
+        const resp = await listModelAssociations('host');
+        if (!cancelled) {
+          const items = resp?.data?.items ?? [];
+          setModelList(
+            items.map((assoc) => ({
+              key: assoc.id,
+              name:
+                assoc.target_model_uid === 'host' ? assoc.source_model_uid : assoc.target_model_uid,
+              unique: assoc.association_uid,
+            })),
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setModelList([]);
+        }
+      }
+    };
+    void loadRelatedModels();
+    return () => {
+      cancelled = true;
+    };
+  }, [importRelated, step]);
 
   useEffect(() => {
     setDrawerOpen(visible);
@@ -216,7 +241,6 @@ const ImportHost: React.FC<ImportHostProps> = ({
   const handleClose = () => {
     setDrawerOpen(false);
     onClose();
-    setTimeout(resetAll, 300);
   };
 
   const resetAll = () => {

@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Table, DatePicker, Input } from 'antd';
 import dayjs, { Dayjs } from 'dayjs';
 import type { RangePickerProps } from 'antd/es/date-picker';
 import { useTranslation } from 'react-i18next';
 import Pagination from '@/components/common/Pagination';
-import { deleteHistoryMock } from '@/mock/resource';
+import { listAuditLogs, type AuditLogRaw } from '@/api/services/audit';
 import OperationDetails from '../components/OperationDetails';
 import './style.css';
 
@@ -16,48 +16,68 @@ export interface DeleteHistoryItem {
   resource_name: string;
   operation_time: string;
   user: string;
+  biz_name?: string;
+  pre_data?: Record<string, unknown> | null;
 }
 
 const PAGE_SIZE = 20;
 
+const mapAuditLogToDeleteItem = (row: AuditLogRaw): DeleteHistoryItem => ({
+  id: row.id,
+  resource_id: row.resource_id,
+  resource_name: row.resource_name,
+  operation_time: row.operation_time,
+  user: row.user,
+  biz_name: row.biz_name,
+  pre_data: row.operation_detail?.details?.pre_data ?? null,
+});
+
 const DeleteHistory: React.FC = () => {
   const { t } = useTranslation();
   const [deleteList, setDeleteList] = useState<DeleteHistoryItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
   const [keyword, setKeyword] = useState<string>('');
-  const [timeRange, setTimeRange] = useState<Dayjs[] | null>(null);
-  // drawer state
+  const [timeRange, setTimeRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [detailVisible, setDetailVisible] = useState(false);
   const [selectedRow, setSelectedRow] = useState<DeleteHistoryItem | null>(null);
 
-  // init mock
   useEffect(() => {
-    setDeleteList(deleteHistoryMock.info as DeleteHistoryItem[]);
-  }, []);
-
-  useEffect(() => {
-    const params = {
-      operation_time: {},
-      keyword,
-      page,
-      pageSize,
+    let cancelled = false;
+    const fetchDeleteHistory = async () => {
+      setLoading(true);
+      try {
+        const resp = await listAuditLogs({
+          audit_type: 'host',
+          action: 'delete',
+          host: keyword.trim() || undefined,
+          start_time: timeRange ? dayjs(timeRange[0]).format('YYYY-MM-DD') : undefined,
+          end_time: timeRange ? dayjs(timeRange[1]).format('YYYY-MM-DD') : undefined,
+          page,
+          page_size: pageSize,
+        });
+        if (!cancelled) {
+          setDeleteList((resp?.data?.info ?? []).map(mapAuditLogToDeleteItem));
+          setTotal(resp?.data?.count ?? 0);
+        }
+      } catch {
+        if (!cancelled) {
+          setDeleteList([]);
+          setTotal(0);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
     };
-
-    if (timeRange && timeRange.length === 2) {
-      params.operation_time = {
-        start: dayjs(timeRange[0]).startOf('day').format('YYYY-MM-DD HH:mm:ss'),
-        end: dayjs(timeRange[1]).endOf('day').format('YYYY-MM-DD HH:mm:ss'),
-      };
-    }
-
-    // TODO: api
+    void fetchDeleteHistory();
+    return () => {
+      cancelled = true;
+    };
   }, [timeRange, keyword, page, pageSize]);
-
-  const pageData = useMemo(() => {
-    const start = (page - 1) * pageSize;
-    return deleteList.slice(start, start + pageSize);
-  }, [deleteList, page, pageSize]);
 
   const columns = [
     {
@@ -81,19 +101,18 @@ const DeleteHistory: React.FC = () => {
   ];
 
   const handleDateChange: RangePickerProps['onChange'] = (vals) => {
-    if (!vals || vals.length < 2) {
+    if (!vals || vals.length < 2 || !vals[0] || !vals[1]) {
       setTimeRange(null);
     } else {
-      setTimeRange([vals[0] as Dayjs, vals[1] as Dayjs]);
+      setTimeRange([vals[0], vals[1]]);
     }
     setPage(1);
   };
 
   return (
     <div className="delete-history-wrapper">
-      {/* Operation bar */}
       <div className="operation-bar">
-        <RangePicker value={timeRange as any} onChange={handleDateChange} />
+        <RangePicker value={timeRange} onChange={handleDateChange} />
         <Input.Search
           placeholder={t('resource.host.deleteHistory.search.placeholder')}
           allowClear
@@ -106,7 +125,8 @@ const DeleteHistory: React.FC = () => {
 
       <Table
         columns={columns}
-        dataSource={pageData}
+        dataSource={deleteList}
+        loading={loading}
         rowKey={(rec) => rec.id}
         pagination={false}
         className="delete-list"
@@ -119,7 +139,7 @@ const DeleteHistory: React.FC = () => {
       />
 
       <Pagination
-        total={deleteList.length}
+        total={total}
         current={page}
         pageSize={pageSize}
         onChange={setPage}
@@ -129,7 +149,6 @@ const DeleteHistory: React.FC = () => {
         }}
       />
 
-      {/* Operation details drawer */}
       {selectedRow && (
         <OperationDetails
           visible={detailVisible}

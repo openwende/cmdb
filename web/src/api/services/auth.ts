@@ -23,6 +23,17 @@ export interface AuthListUsersResponse {
   total: number;
 }
 
+export interface AuthUserOption {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
+export interface AuthUserOptionsResponse {
+  items: AuthUserOption[];
+  total: number;
+}
+
 export interface AuthLoginResponse {
   access_token: string;
   token_type: string;
@@ -56,6 +67,10 @@ export const getCurrentUser = async (): Promise<AuthUserProfile> => {
 
 export const listAuthUsers = async (): Promise<AuthListUsersResponse> => {
   return axios.get('/v1/auth/users');
+};
+
+export const listUserDirectory = async (): Promise<AuthUserOptionsResponse> => {
+  return axios.get('/v1/auth/user-options');
 };
 
 export const createAuthUser = async (payload: CreateAuthUserPayload): Promise<AuthManagedUser> => {

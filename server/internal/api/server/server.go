@@ -80,6 +80,7 @@ func (s *Server) setupRoutes(db *storage.Database) {
 		{
 			authAPI.POST("/login", s.deps.authHandler.Login)
 			authAPI.GET("/me", s.deps.authHandler.Me)
+			authAPI.GET("/user-options", s.deps.authHandler.ListUserOptions)
 			adminAuthAPI := authAPI.Group("/users")
 			adminAuthAPI.Use(s.deps.authMiddleware.RequireAdmin())
 			{
@@ -136,12 +137,6 @@ func (s *Server) setupRoutes(db *storage.Database) {
 	registerResourcePoolRoutes(s.router, s.deps.resourceDirectoryHandler)
 	registerDynamicGroupRoutes(s.router, s.deps.dynamicGroupHandler)
 	registerBusinessCustomFieldRoutes(s.router, s.deps.businessCustomFieldHandler)
-
-	// Experimental v2 resource-graph routes: only mounted when compat automigrate
-	// creates the v2 tables; canonical deployments do not expose /api/v2.
-	if s.deps.resourceGraphHandler != nil {
-		registerResourceGraphRoutes(s.router, s.deps.resourceGraphHandler)
-	}
 
 	// Audit APIs
 	registerAuditRoutes(s.router, s.deps.auditHandler)

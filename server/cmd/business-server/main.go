@@ -40,7 +40,7 @@ func main() {
 	defer func() { _ = db.Close() }()
 
 	// 表结构由 canonical 迁移(golang-migrate)创建。以下仅为开发态兼容:
-	// runtime DDL 在 canonical 已建表时幂等跳过(CREATE IF NOT EXISTS);v2 资源图表当前只在此建。
+	// runtime DDL 在 canonical 已建表时幂等跳过(CREATE IF NOT EXISTS)。
 	enableCompatAutoMigrate := os.Getenv("ENABLE_COMPAT_AUTOMIGRATE") == "true"
 	if enableCompatAutoMigrate {
 		if err := storage.MigrateRuntimeAuthSupportTables(db.DB()); err != nil {
@@ -57,9 +57,6 @@ func main() {
 		}
 		if err := storage.MigrateRuntimeResourceSupportTables(db.DB()); err != nil {
 			log.Fatalf("Failed to run runtime resource support migrations: %v", err)
-		}
-		if err := storage.MigrateResourceGraphTables(db.DB()); err != nil {
-			log.Fatalf("Failed to run resource graph migrations: %v", err)
 		}
 	}
 
@@ -81,9 +78,8 @@ func main() {
 
 	// 3. Initialize HTTP Server (single composition root inside internal/api/server)
 	srv := server.New(cfg, db, server.Options{
-		Version:              version,
-		EnableCompatV2Routes: enableCompatAutoMigrate,
-		MainlineService:      mainlineService,
+		Version:         version,
+		MainlineService: mainlineService,
 	})
 
 	// 4. Start Server with Graceful Shutdown

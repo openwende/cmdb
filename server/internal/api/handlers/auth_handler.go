@@ -77,6 +77,16 @@ func (h *AuthHandler) ListUsers(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+func (h *AuthHandler) ListUserOptions(c *gin.Context) {
+	resp, err := h.service.ListUserOptions(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, resp)
+}
+
 func (h *AuthHandler) CreateUser(c *gin.Context) {
 	var req types.AuthCreateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

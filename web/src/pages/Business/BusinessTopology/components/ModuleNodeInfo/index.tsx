@@ -1,12 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Collapse, Button, message, Form, Input, Select, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { userListMock } from '@/mock/resource';
+import { listUserDirectory, type AuthUserOption } from '@/api/services/auth';
 import ServiceCategorySelector from '../../components/ServiceCategory';
 import InfoItem from '../InfoItem';
 import { TreeData } from '../../../Types';
 import ConfirmModal from '@/components/common/ConfirmModal';
-import { debounce } from '@/utils/performance';
 import { deleteTopologyModule, updateTopologyModule } from '@/api/services/business';
 import { normalizeModuleNodeDetail } from '../../nodeDetailAdapters';
 import { useAuthStore } from '@/store/AuthStore';
@@ -73,6 +72,7 @@ const ModuleNodeInfo: React.FC<Props> = ({ selectedNode, onTopologyChanged }) =>
   const [form] = Form.useForm();
   const [serviceCategory, setServiceCategory] = useState<number[]>([]);
   const [formChanged, setFormChanged] = useState(false);
+  const [directoryUsers, setDirectoryUsers] = useState<AuthUserOption[]>([]);
   const [userOptions, setUserOptions] = useState<{ label: string; value: string }[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [isDeleteModalVisible, setIsDeleteModalVisible] = useState(false);
@@ -83,6 +83,46 @@ const ModuleNodeInfo: React.FC<Props> = ({ selectedNode, onTopologyChanged }) =>
   useEffect(() => {
     setModuleData(buildModuleData(selectedNode));
   }, [selectedNode]);
+
+  useEffect(() => {
+    if (!isEditing) {
+      return;
+    }
+
+    let cancelled = false;
+    const loadDirectoryUsers = async () => {
+      setIsSearching(true);
+      try {
+        const resp = await listUserDirectory();
+        if (!cancelled) {
+          const items = resp?.items ?? [];
+          setDirectoryUsers(items);
+          setUserOptions(
+            items.map((user) => ({
+              label:
+                user.display_name && user.display_name !== user.username
+                  ? `${user.display_name} (${user.username})`
+                  : user.username,
+              value: user.username,
+            })),
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setDirectoryUsers([]);
+          setUserOptions([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsSearching(false);
+        }
+      }
+    };
+    void loadDirectoryUsers();
+    return () => {
+      cancelled = true;
+    };
+  }, [isEditing]);
 
   const handleEdit = () => {
     let operators: string[] = [];
@@ -134,34 +174,24 @@ const ModuleNodeInfo: React.FC<Props> = ({ selectedNode, onTopologyChanged }) =>
     }
   };
 
-  const searchUsers = debounce((value: string) => {
-    setIsSearching(true);
-    setTimeout(() => {
-      if (value.trim() === '') {
-        setUserOptions([]);
-      } else {
-        const filteredUsers = userListMock
-          .filter(
-            (user) =>
-              user.english_name.toLowerCase().includes(value.toLowerCase()) ||
-              user.chinese_name.includes(value),
-          )
-          .map((user) => ({
-            label: `${user.chinese_name} (${user.english_name})`,
-            value: user.english_name,
-          }));
-        setUserOptions(filteredUsers);
-      }
-      setIsSearching(false);
-    }, 300);
-  }, 300);
-
   const handleSearch = (value: string) => {
-    if (value) {
-      searchUsers(value);
-    } else {
-      setUserOptions([]);
-    }
+    const keyword = value.trim().toLowerCase();
+    const filtered = keyword
+      ? directoryUsers.filter(
+          (user) =>
+            user.username.toLowerCase().includes(keyword) ||
+            user.display_name.toLowerCase().includes(keyword),
+        )
+      : directoryUsers;
+    setUserOptions(
+      filtered.map((user) => ({
+        label:
+          user.display_name && user.display_name !== user.username
+            ? `${user.display_name} (${user.username})`
+            : user.username,
+        value: user.username,
+      })),
+    );
   };
 
   const handleSave = async () => {

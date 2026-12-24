@@ -97,8 +97,8 @@ vi.mock('antd', () => {
   };
 });
 
-vi.mock('@/mock/resource', () => ({
-  userListMock: [],
+vi.mock('@/api/services/auth', () => ({
+  listUserDirectory: vi.fn(async () => ({ items: [], total: 0 })),
 }));
 
 vi.mock('@/pages/Business/BusinessTopology/components/ServiceCategory', () => ({

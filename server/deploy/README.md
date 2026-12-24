@@ -28,7 +28,7 @@ Before going live:
 1. **Secrets:** set `AUTH_JWT_SECRET` to a private random value. In release mode, the server refuses to start with the values published in this repository.
 2. **First account:** set `AUTH_BOOTSTRAP_ADMIN_PASSWORD`, or read the generated password from the first startup's log. Change it after signing in.
 3. **Database:** use a strong `DATABASE_PASSWORD` and back up the PostgreSQL data. Apply `migrations/` with [golang-migrate](https://github.com/golang-migrate/migrate) before starting the server; the server does not run them.
-4. **Network:** put the server behind a reverse proxy that terminates TLS. The API currently allows cross-origin requests from any origin, without credentials, and the `server.cors` settings have no effect. Authentication uses tokens in headers rather than cookies.
+4. **Network:** put the server behind a reverse proxy that terminates TLS. Configure `server.cors` (`SERVER_CORS_ALLOW_ORIGINS`, etc.) for allowed browser origins; wildcard origins never send credentials. Authentication uses tokens in headers rather than cookies.
 
 ### Kubernetes
 

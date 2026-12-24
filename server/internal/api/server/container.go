@@ -18,7 +18,6 @@ import (
 	"github.com/openwende/cmdb/server/internal/core/mainline"
 	"github.com/openwende/cmdb/server/internal/core/process"
 	"github.com/openwende/cmdb/server/internal/core/resource_directory"
-	"github.com/openwende/cmdb/server/internal/core/resource_graph"
 	"github.com/openwende/cmdb/server/internal/core/service_category"
 	"github.com/openwende/cmdb/server/internal/core/service_template"
 	"github.com/openwende/cmdb/server/internal/core/topology"
@@ -30,10 +29,6 @@ import (
 type Options struct {
 	// Version is reported by GET /health. Defaults to "dev" when empty.
 	Version string
-	// EnableCompatV2Routes mounts the experimental /api/v2 resource-graph routes.
-	// It should only be enabled when ENABLE_COMPAT_AUTOMIGRATE=true so canonical
-	// deployments never expose endpoints backed by uncreated v2 tables.
-	EnableCompatV2Routes bool
 	// MainlineService allows callers (such as cmd/business-server after startup
 	// seeding) to share an already-constructed mainline.Service instance.
 	MainlineService mainline.Service
@@ -69,7 +64,6 @@ type container struct {
 	dynamicGroupHandler        *handlers.DynamicGroupHandler
 	businessCustomFieldHandler *handlers.BusinessCustomFieldHandler
 	auditHandler               *handlers.AuditHandler
-	resourceGraphHandler       *handlers.ResourceGraphHandler
 }
 
 func newContainer(cfg *config.Config, db *gorm.DB, opts Options) *container {
@@ -127,11 +121,6 @@ func newContainer(cfg *config.Config, db *gorm.DB, opts Options) *container {
 	businessCustomFieldHandler := handlers.NewBusinessCustomFieldHandler(business_custom_field.NewService(db))
 	auditHandler := handlers.NewAuditHandler(auditcore.NewService(storage.NewAuditRepository(db)))
 
-	var resourceGraphHandler *handlers.ResourceGraphHandler
-	if opts.EnableCompatV2Routes {
-		resourceGraphHandler = handlers.NewResourceGraphHandler(resource_graph.NewService(db))
-	}
-
 	return &container{
 		jwtManager:                 jwtManager,
 		authMiddleware:             authMiddleware,
@@ -156,6 +145,5 @@ func newContainer(cfg *config.Config, db *gorm.DB, opts Options) *container {
 		dynamicGroupHandler:        dynamicGroupHandler,
 		businessCustomFieldHandler: businessCustomFieldHandler,
 		auditHandler:               auditHandler,
-		resourceGraphHandler:       resourceGraphHandler,
 	}
 }

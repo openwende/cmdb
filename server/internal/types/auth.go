@@ -74,6 +74,17 @@ type AuthListUsersResponse struct {
 	Total int               `json:"total"`
 }
 
+type AuthUserOption struct {
+	ID          uuid.UUID `json:"id"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"display_name"`
+}
+
+type AuthUserOptionsResponse struct {
+	Items []AuthUserOption `json:"items"`
+	Total int              `json:"total"`
+}
+
 type AuthCreateUserRequest struct {
 	Username    string `json:"username" binding:"required,min=3,max=64"`
 	DisplayName string `json:"display_name" binding:"required,min=1,max=128"`

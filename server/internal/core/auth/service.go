@@ -26,6 +26,7 @@ type Service interface {
 	Login(ctx context.Context, req *types.AuthLoginRequest) (*types.AuthLoginResponse, error)
 	Me(ctx context.Context, userID string) (*types.AuthUserProfile, error)
 	ListUsers(ctx context.Context) (*types.AuthListUsersResponse, error)
+	ListUserOptions(ctx context.Context) (*types.AuthUserOptionsResponse, error)
 	CreateUser(ctx context.Context, req *types.AuthCreateUserRequest) (*types.AuthManagedUser, error)
 	UpdateUser(ctx context.Context, actorUserID string, userID string, req *types.AuthUpdateUserRequest) (*types.AuthManagedUser, error)
 	ResetPassword(ctx context.Context, userID string, req *types.AuthResetPasswordRequest) error
@@ -107,6 +108,34 @@ func (s *service) ListUsers(ctx context.Context) (*types.AuthListUsersResponse, 
 	}
 
 	return &types.AuthListUsersResponse{
+		Items: items,
+		Total: len(items),
+	}, nil
+}
+
+func (s *service) ListUserOptions(ctx context.Context) (*types.AuthUserOptionsResponse, error) {
+	users, err := s.repo.ListUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]types.AuthUserOption, 0, len(users))
+	for _, user := range users {
+		if user.Status != types.AuthUserStatusActive {
+			continue
+		}
+		displayName := user.Username
+		if user.DisplayName != nil && *user.DisplayName != "" {
+			displayName = *user.DisplayName
+		}
+		items = append(items, types.AuthUserOption{
+			ID:          user.ID,
+			Username:    user.Username,
+			DisplayName: displayName,
+		})
+	}
+
+	return &types.AuthUserOptionsResponse{
 		Items: items,
 		Total: len(items),
 	}, nil

@@ -1,10 +1,26 @@
 import { describe, expect, it, vi } from 'vitest';
 import routes from '@/routes';
 import { AUDIT_TAB_KEYS } from '@/pages/Analysis/constants';
+import type { OperationDetail } from '@/pages/Analysis/Types';
 import { filterOperationDetails } from '@/pages/Analysis/utils';
-import { mockOperationDetails } from '@/mock/Analysis';
 import { downloadHostImportTemplate, importHostFile } from '@/api/services/business';
 import axios from '@/api/axiosInstance';
+
+const sampleHostAuditDetails: OperationDetail[] = [
+  {
+    id: 1,
+    business: 'biz-a',
+    object: '主机',
+    action: '更新',
+    actionKey: 'update',
+    modelType: 'host',
+    instance: '10.0.0.1',
+    description: 'update host',
+    time: '2025-11-10 12:00:00',
+    account: 'admin',
+    details: { preData: null, curData: null, updateFields: null },
+  },
+];
 
 vi.mock('@/api/axiosInstance', () => ({
   default: {
@@ -41,7 +57,7 @@ describe('browser click QA regressions', () => {
   });
 
   it('filters stale audit rows out of the default current time range', () => {
-    const filtered = filterOperationDetails(mockOperationDetails, AUDIT_TAB_KEYS.HOST, {
+    const filtered = filterOperationDetails(sampleHostAuditDetails, AUDIT_TAB_KEYS.HOST, {
       timeRange: ['2026-04-04', '2026-05-04'],
     });
 
@@ -49,12 +65,12 @@ describe('browser click QA regressions', () => {
   });
 
   it('does not leak host audit rows into business or resource tabs', () => {
-    expect(filterOperationDetails(mockOperationDetails, AUDIT_TAB_KEYS.BUSINESS, {})).toHaveLength(
-      0,
-    );
-    expect(filterOperationDetails(mockOperationDetails, AUDIT_TAB_KEYS.RESOURCE, {})).toHaveLength(
-      0,
-    );
+    expect(
+      filterOperationDetails(sampleHostAuditDetails, AUDIT_TAB_KEYS.BUSINESS, {}),
+    ).toHaveLength(0);
+    expect(
+      filterOperationDetails(sampleHostAuditDetails, AUDIT_TAB_KEYS.RESOURCE, {}),
+    ).toHaveLength(0);
   });
 
   it('submits host import files through the API instead of random mock results', async () => {

@@ -59,7 +59,6 @@ type Service interface {
 	InitializeBusinessTopology(ctx context.Context, businessID uint64) error
 
 	// Methods used by handlers to avoid direct DB access.
-	HasProjectionTopology(ctx context.Context) bool
 	GetModuleHosts(ctx context.Context, moduleID uint64, page, pageSize int) ([]types.Host, int64, error)
 	GetNodeHosts(ctx context.Context, nodeType, refID, keyword string, page, pageSize int) ([]TopologyHostRow, int64, error)
 }
@@ -1056,20 +1055,6 @@ func (s *service) apiNodeIcon(ctx context.Context, node *types.MainlineInstance)
 		}
 		return node.ModelName
 	}
-}
-
-func (s *service) HasProjectionTopology(ctx context.Context) bool {
-	var count int64
-	err := s.db.WithContext(ctx).
-		Model(&types.ResourceV2{}).
-		Where("type_name IN ?", []string{
-			string(types.NodeTypeBusiness),
-			string(types.NodeTypeSet),
-			string(types.NodeTypeModule),
-		}).
-		Limit(1).
-		Count(&count).Error
-	return err == nil && count > 0
 }
 
 func (s *service) GetModuleHosts(ctx context.Context, moduleID uint64, page, pageSize int) ([]types.Host, int64, error) {

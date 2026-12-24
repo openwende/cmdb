@@ -56,13 +56,7 @@ response.Error(c, http.StatusBadRequest, msg) // {"code":400,"error":msg}       
 > （均 `response.List`，仅 `{code,data:{items,pagination}}`）、
 > `/hosts/batch` 批量导入（`response.OK`，批量统一 HTTP **200**——部分/全部失败由响应体
 > `successful/failed/errors` 表达，不再用 207/400；前端按 body 判定，见 E2E 清单 R8）。
-> - `/cloud-areas`：旧扁平 `{total,page,page_size,cloud_areas}` → 标准；前端无真实消费端
->   （`Foreignkey` 走 mock），纯后端替换。
+> - `/cloud-areas`：旧扁平 `{total,page,page_size,cloud_areas}` → 标准；前端 `Foreignkey.tsx` 已对接。
 > - `/:id/dynamic-groups`：旧 `{code,data:{items,total,limit,offset}}` → 标准 pagination；
->   前端 `DynamicGroup/index.tsx` 改读 `data.pagination?.total ?? data.total`（防御回退）。
-> - `/models/:name/instances/batch`：旧裸 `{count,ids}`+201 → `response.Created`（`{code,data:{count,ids}}`+201）；
->   全成功/全失败语义保留 201，前端零消费此端点。`/processes/batch` 早已是 `{code,data}`。
-> - `/models/:name/instances`（实例列表）：旧 `{data:[],meta:{total,page,page_size}}` → `response.List`；
->   无活前端消费端（唯一引用方 `ModelDetail` 是未路由死代码；活实例 tab 走另一端点 `/v1/instances` aggregate，早已标准）。
->   死代码读法 + 类型一并改标准形状以保持类型一致。
-> **剩余**：v2 `resource_graph`（`{success}`）已裁定不扶正、不迁。R8 的 list/batch 存量端点（除 v2）已全部收口。
+>   前端 `DynamicGroup/index.tsx` 改读 `data.pagination?.total ?? data.total`。
+> - 遗留 A 套 `/api/v1/models/*` 与 v2 `/api/v2/*`（`resource_graph`）均已彻底退役删除。R8 的 list/batch 端点已全部收口。
