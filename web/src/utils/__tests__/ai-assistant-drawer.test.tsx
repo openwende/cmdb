@@ -141,6 +141,8 @@ describe('AI assistant drawer', () => {
   });
 
   it('shows the current phase and elapsed time while streaming', async () => {
+    const fixedNow = 1_700_000_012_000;
+    vi.spyOn(Date, 'now').mockReturnValue(fixedNow);
     useAIAssistantSceneStore.setState({
       open: true,
       activeConversationId: 'conv-a',
@@ -151,7 +153,7 @@ describe('AI assistant drawer', () => {
           role: 'assistant',
           content: '',
           status: 'streaming',
-          startedAt: Date.now() - 12_000,
+          startedAt: fixedNow - 12_000,
           phase: 'tool',
           steps: [{ id: 'c1', name: 'get_host', status: 'pending', startedAt: 0 }],
         },

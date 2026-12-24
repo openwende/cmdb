@@ -1,6 +1,7 @@
 name: Quick start
 
-# Runs the README's quick start, so changes cannot silently break it.
+# Runs the README's quick start and Playwright browser smoke checks so changes
+# cannot silently break the end-to-end stack.
 on:
   pull_request:
     paths: &paths
@@ -27,7 +28,7 @@ concurrency:
 jobs:
   quickstart:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -50,6 +51,7 @@ jobs:
             -H 'Content-Type: application/json' \
             -d "{\"username\":\"admin\",\"password\":\"$password\"}" | jq -er .access_token)"
           curl -fsS -H "Authorization: Bearer $token" "$base/api/v1/businesses" > /dev/null
+          curl -fsS -H "Authorization: Bearer $token" "$base/api/v1/auth/user-options" > /dev/null
           curl -fsS "$base/ai-api/health" > /dev/null
 
           # Published demo passwords must not work in release mode.
@@ -57,6 +59,42 @@ jobs:
             -H 'Content-Type: application/json' \
             -d '{"username":"admin","password":"admin123456"}')"
           test "$status" = 401
+
+          # Retired A-set and v2 routes must return 404.
+          for retired in /api/v1/models /api/v2/types; do
+            code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$base$retired")"
+            test "$code" = 404
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install web dependencies and Chromium
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install chromium --with-deps
+
+      - name: Run Playwright browser smoke tests
+        working-directory: web
+        run: |
+          set -euo pipefail
+          password="$(grep '^AUTH_BOOTSTRAP_ADMIN_PASSWORD=' ../.env | cut -d= -f2)"
+          E2E_BASE_URL=http://localhost:3000 E2E_USERNAME=admin E2E_PASSWORD="$password" pnpm test:e2e
+
+      - name: Upload Playwright verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-verification-artifacts
+          path: |
+            web/playwright-report/
+            web/test-results/
+          retention-days: 7
 
       - name: Show logs on failure
         if: failure()
