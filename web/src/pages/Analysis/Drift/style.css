@@ -1,0 +1,99 @@
+.drift-page {
+  margin: 0 0 var(--space-lg);
+  padding: var(--space-lg) var(--space-xl) var(--space-xl);
+  background: var(--color-bg-container);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-sm);
+}
+
+.drift-page__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-md);
+  margin-bottom: var(--space-lg);
+  padding-bottom: var(--space-md);
+  border-bottom: 1px solid var(--color-border-secondary);
+}
+
+.drift-page__title {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.drift-page__subtitle {
+  margin-top: var(--space-xs);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.drift-page__filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  margin-bottom: var(--space-lg);
+}
+
+.drift-page__res-name {
+  font-weight: var(--font-weight-medium, 500);
+}
+
+.drift-page__res-id {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.drift-page__ext-key {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  font-family: monospace;
+}
+
+.drift-page__section-title {
+  margin-bottom: var(--space-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.drift-page__val {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.drift-page__val--desired {
+  background: #f6ffed;
+  color: #389e0d;
+}
+
+.drift-page__val--actual {
+  background: #fff2f0;
+  color: #cf1322;
+}
+
+.drift-page__snapshots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-md);
+}
+
+.drift-page__pre {
+  margin: 0;
+  padding: var(--space-sm);
+  max-height: 280px;
+  overflow: auto;
+  background: var(--color-bg-layout);
+  border: 1px solid var(--color-border-secondary);
+  font-size: 12px;
+}
+
+@media (max-width: 767px) {
+  .drift-page__snapshots {
+    grid-template-columns: 1fr;
+  }
+}

@@ -31,6 +31,7 @@ import {
   AdminKey,
 } from './Types';
 import {
+  AlertOutlined,
   AppstoreOutlined,
   DiffOutlined,
   BarChartOutlined,
@@ -40,6 +41,7 @@ import {
   GroupOutlined,
   NodeIndexOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
   ProfileOutlined,
 } from '@ant-design/icons';
 
@@ -74,6 +76,8 @@ const ResourceDelHistory = lazy(() => import('../pages/Resource/Host/DeleteHisto
 // Analysis pages
 const AuditLogs = lazy(() => import('../pages/Analysis/Audit'));
 const Statistics = lazy(() => import('../pages/Analysis/Statistics'));
+const DriftReconciliationPage = lazy(() => import('../pages/Analysis/Drift'));
+const EventStreamPage = lazy(() => import('../pages/Analysis/Events'));
 const UserManagementPage = lazy(() => import('../pages/Admin/Users'));
 const NotFoundPage = lazy(() => import('../pages/NotFound'));
 
@@ -376,6 +380,20 @@ export const routes: NavigationItem[] = [
         path: 'statistics',
         element: withSuspense(Statistics),
         icon: <BarChartOutlined />,
+      },
+      {
+        name: 'routes.driftReconciliation',
+        key: AnalysisKey.Drift,
+        path: 'drift',
+        element: withSuspense(DriftReconciliationPage),
+        icon: <AlertOutlined />,
+      },
+      {
+        name: 'routes.eventStream',
+        key: AnalysisKey.Events,
+        path: 'events',
+        element: withSuspense(EventStreamPage),
+        icon: <ThunderboltOutlined />,
       },
     ],
   },

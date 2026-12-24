@@ -27,6 +27,8 @@
     "userList": "账号列表",
     "auditLogs": "操作审计",
     "operations": "运营概览",
+    "driftReconciliation": "配置漂移",
+    "eventStream": "事件流",
     "notFound": "404"
   },
   "dashboard": {
@@ -1036,6 +1038,7 @@
         "viewDetail": "查看详情",
         "viewInstances": "查看实例",
         "viewInstanceDetail": "查看详情",
+        "viewInstanceImpact": "影响分析",
         "viewInstanceRelations": "查看关联",
         "viewInstanceHistory": "查看历史",
         "createInstance": "创建实例",
@@ -1127,12 +1130,33 @@
         "instanceDetail": "实例详情",
         "instanceRelations": "实例关联",
         "instanceHistory": "实例历史",
+        "instanceImpact": "影响分析",
         "instanceTopology": "实例拓扑",
         "relations": "关系",
         "history": "变更记录",
         "importExport": "导入导出",
         "groups": "类型分组",
         "templates": "字段模板"
+      },
+      "impact": {
+        "loadFailed": "影响分析加载失败，请稍后重试",
+        "empty": "暂无影响分析数据",
+        "noImpactedNodes": "当前方向和深度下未发现受影响关联节点",
+        "graphAriaLabel": "资源影响半径关系图",
+        "associationChain": "关联链路",
+        "driftStatus": "漂移状态",
+        "maxDepthOption": "最多 {{depth}} 跳",
+        "directions": {
+          "downstream": "下游影响",
+          "upstream": "上游依赖",
+          "both": "双向全景"
+        },
+        "kpis": {
+          "totalImpacted": "受影响节点",
+          "maxDepth": "最深跳数",
+          "driftedCount": "配置漂移节点",
+          "modelCount": "涉及资源类型"
+        }
       },
       "groups": {
         "all": "全部资源类型",
@@ -2067,6 +2091,72 @@
         "deleteTitle": "确认删除",
         "deleteContent": "确定要删除该图表吗？"
       }
+    },
+    "drift": {
+      "title": "配置漂移对账",
+      "subtitle": "对比 CMDB 期望配置（Desired）与采集上报实际状态（Actual），快速定位偏移字段",
+      "globalScope": "全局资源",
+      "empty": "当前筛选条件下暂无配置对账记录",
+      "status": {
+        "drifted": "存在漂移",
+        "in_sync": "已同步",
+        "unknown": "未上报",
+        "all": "全部状态"
+      },
+      "columns": {
+        "resource": "资源实例",
+        "model": "资源类型",
+        "business": "所属业务",
+        "status": "漂移状态",
+        "driftFields": "漂移字段",
+        "reportedBy": "上报来源",
+        "lastCheckTime": "最近对账时间",
+        "actions": "操作"
+      },
+      "actions": {
+        "inspectDiff": "查看差异"
+      },
+      "placeholders": {
+        "model": "按资源类型筛选",
+        "business": "按业务筛选"
+      },
+      "diff": {
+        "title": "配置差异对比",
+        "fieldTable": "字段级差异",
+        "noFieldDiffs": "当前实例无字段差异",
+        "field": "字段",
+        "desired": "期望值 (Desired)",
+        "actual": "实际值 (Actual)"
+      },
+      "messages": {
+        "loadFailed": "加载配置漂移列表失败，请稍后重试"
+      }
+    },
+    "events": {
+      "title": "领域事件流",
+      "subtitle": "基于单调递增游标（since_id）订阅资源变更、发现上报、关系调整与漂移事件",
+      "empty": "当前筛选条件下暂无领域事件",
+      "cursorLabel": "游标 #{{cursor}}",
+      "columns": {
+        "eventType": "事件类型",
+        "resource": "目标资源",
+        "business": "所属业务",
+        "summary": "摘要",
+        "actor": "触发者",
+        "occurredAt": "发生时间"
+      },
+      "actions": {
+        "pullIncremental": "拉取增量"
+      },
+      "placeholders": {
+        "eventType": "按事件类型筛选",
+        "resourceId": "资源 ID"
+      },
+      "messages": {
+        "loadFailed": "加载领域事件失败，请稍后重试",
+        "noNewEvents": "当前没有新的增量事件",
+        "pulledCount": "已拉取 {{count}} 条增量事件"
+      }
     }
   },
   "aiAssistant": {
@@ -2132,6 +2222,8 @@
       "get_host": "查主机详情",
       "query_host_changes": "查变更记录",
       "list_pool_directories": "查资源池目录",
+      "analyze_resource_impact": "分析影响半径",
+      "query_resource_drift": "查配置漂移",
       "search_knowledge": "查知识库"
     },
     "citation": {

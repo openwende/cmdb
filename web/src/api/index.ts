@@ -105,6 +105,27 @@ export type {
   HostDetailRaw,
   HostDetailResponse,
 } from './types/host';
+export {
+  analyzeInstanceImpact,
+  reportInstanceObservedState,
+  listResourceDrift,
+  listDomainEvents,
+} from './services/p3Graph';
+export type {
+  ImpactDirection,
+  DriftStatusFilter,
+  AnalyzeImpactParams,
+  ListDriftParams,
+  ListEventsParams,
+  ImpactAnalysisResult,
+  ImpactAnalysisNode,
+  ImpactAnalysisSummary,
+  ResourceDriftItem,
+  DriftFieldDiff,
+  CMDBEventView,
+  EventStreamResponse,
+} from './services/p3Graph';
+
 export { adaptHostDetail, adaptHostAuditLogs } from './adapters/hostAdapter';
 export type {
   HostDetailView,

@@ -1,0 +1,109 @@
+.impact-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.impact-panel__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.impact-panel__loading {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-xl) 0;
+}
+
+.impact-panel__kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+
+.impact-panel__kpi {
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-border-secondary);
+  background: var(--color-bg-layout);
+}
+
+.impact-panel__kpi-label {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+
+.impact-panel__kpi-value {
+  margin-top: 4px;
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.impact-panel__kpi-value--danger {
+  color: var(--color-error, #ff4d4f);
+}
+
+.impact-panel__canvas-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--color-border-secondary);
+  background: var(--color-bg-layout);
+}
+
+.impact-panel__svg {
+  display: block;
+}
+
+.impact-panel__edge-label {
+  font-size: 11px;
+  fill: var(--color-text-secondary);
+}
+
+.impact-panel__node {
+  cursor: pointer;
+}
+
+.impact-panel__node-rect {
+  fill: var(--color-bg-container, #ffffff);
+  stroke: var(--color-border, #d9d9d9);
+  stroke-width: 1.5;
+}
+
+.impact-panel__node--root .impact-panel__node-rect {
+  fill: #e6f4ff;
+  stroke: #1677ff;
+  stroke-width: 2;
+}
+
+.impact-panel__node--drifted .impact-panel__node-rect {
+  stroke: #ff4d4f;
+}
+
+.impact-panel__node--selected .impact-panel__node-rect {
+  stroke: #1677ff;
+  stroke-width: 2.5;
+}
+
+.impact-panel__node-title {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--color-text-primary, #1f1f1f);
+}
+
+.impact-panel__node-meta {
+  font-size: 11px;
+  fill: var(--color-text-secondary, #666666);
+}
+
+.impact-panel__node-link {
+  padding: 0;
+}
+
+@media (max-width: 767px) {
+  .impact-panel__kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

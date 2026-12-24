@@ -35,6 +35,7 @@ import {
 } from '@/api/types/modelInstance';
 import { useTranslation } from 'react-i18next';
 import CreateInstanceDrawer from '../CreateInstanceDrawer';
+import ImpactAnalysisPanel from '../ImpactAnalysisPanel';
 import { useModelPageContext } from '../../context';
 import { useInstanceSceneStore } from '@/store/InstanceSceneStore';
 import { useInstanceRelationStore } from '@/store/InstanceRelationStore';
@@ -42,7 +43,7 @@ import { useInstanceRelationStore } from '@/store/InstanceRelationStore';
 const DEFAULT_PAGE_SIZE = 20;
 const DETAIL_HISTORY_PAGE_SIZE = 10;
 
-type DrawerTabKey = 'detail' | 'relations' | 'history' | 'topology';
+type DrawerTabKey = 'detail' | 'relations' | 'history' | 'topology' | 'impact';
 
 type WorkspaceMode = 'instances' | 'history';
 
@@ -381,11 +382,14 @@ const InstanceWorkspace: React.FC<InstanceWorkspaceProps> = ({
       title: t('resource.model.columns.actions'),
       key: 'actions',
       fixed: 'right',
-      width: 240,
+      width: 280,
       render: (_value, record) => (
         <Space size="small" wrap>
           <Button type="link" size="small" onClick={() => openInstanceDrawer(record, 'detail')}>
             {t('resource.model.actions.viewInstanceDetail')}
+          </Button>
+          <Button type="link" size="small" onClick={() => openInstanceDrawer(record, 'impact')}>
+            {t('resource.model.actions.viewInstanceImpact')}
           </Button>
           <Button type="link" size="small" onClick={() => openInstanceDrawer(record, 'relations')}>
             {t('resource.model.actions.viewInstanceRelations')}
@@ -814,6 +818,17 @@ const InstanceWorkspace: React.FC<InstanceWorkspaceProps> = ({
                       }}
                     />
                   </Space>
+                ),
+              },
+              {
+                key: 'impact',
+                label: t('resource.model.tabs.instanceImpact'),
+                children: (
+                  <ImpactAnalysisPanel
+                    modelUID={detailModel.name}
+                    resourceID={getInstanceIdentifier(selectedInstance)}
+                    modelDisplayNameMap={modelDisplayNameMap}
+                  />
                 ),
               },
               {

@@ -27,6 +27,8 @@
     "userList": "Accounts",
     "auditLogs": "Audit",
     "operations": "Operations Overview",
+    "driftReconciliation": "Config Drift",
+    "eventStream": "Event Stream",
     "notFound": "404"
   },
   "dashboard": {
@@ -1036,6 +1038,7 @@
         "viewDetail": "View detail",
         "viewInstances": "View instances",
         "viewInstanceDetail": "View detail",
+        "viewInstanceImpact": "Impact analysis",
         "viewInstanceRelations": "View relations",
         "viewInstanceHistory": "View history",
         "createInstance": "Create instance",
@@ -1127,12 +1130,33 @@
         "instanceDetail": "Instance detail",
         "instanceRelations": "Instance relations",
         "instanceHistory": "Instance history",
+        "instanceImpact": "Impact analysis",
         "instanceTopology": "Instance topology",
         "relations": "Relations",
         "history": "History",
         "importExport": "Import / Export",
         "groups": "Groups",
         "templates": "Templates"
+      },
+      "impact": {
+        "loadFailed": "Failed to load impact analysis. Please try again later",
+        "empty": "No impact analysis data available",
+        "noImpactedNodes": "No impacted connected nodes found for this direction and depth",
+        "graphAriaLabel": "Resource blast-radius impact graph",
+        "associationChain": "Association chain",
+        "driftStatus": "Drift status",
+        "maxDepthOption": "Max {{depth}} hops",
+        "directions": {
+          "downstream": "Downstream",
+          "upstream": "Upstream",
+          "both": "Both ways"
+        },
+        "kpis": {
+          "totalImpacted": "Impacted nodes",
+          "maxDepth": "Max depth",
+          "driftedCount": "Drifted nodes",
+          "modelCount": "Resource types"
+        }
       },
       "groups": {
         "all": "All resource types",
@@ -2067,6 +2091,72 @@
         "deleteTitle": "Confirm Delete",
         "deleteContent": "Are you sure you want to delete this chart?"
       }
+    },
+    "drift": {
+      "title": "Configuration Drift Reconciliation",
+      "subtitle": "Compare CMDB desired state against reported observed state to pinpoint drifted fields",
+      "globalScope": "Global resource",
+      "empty": "No configuration reconciliation records found for the current filters",
+      "status": {
+        "drifted": "Drifted",
+        "in_sync": "In sync",
+        "unknown": "Unknown",
+        "all": "All"
+      },
+      "columns": {
+        "resource": "Resource",
+        "model": "Resource type",
+        "business": "Business",
+        "status": "Drift status",
+        "driftFields": "Drifted fields",
+        "reportedBy": "Reported by",
+        "lastCheckTime": "Last check",
+        "actions": "Actions"
+      },
+      "actions": {
+        "inspectDiff": "Inspect diff"
+      },
+      "placeholders": {
+        "model": "Filter by resource type",
+        "business": "Filter by business"
+      },
+      "diff": {
+        "title": "Configuration Diff",
+        "fieldTable": "Field-level diffs",
+        "noFieldDiffs": "No field differences for this instance",
+        "field": "Field",
+        "desired": "Desired",
+        "actual": "Actual"
+      },
+      "messages": {
+        "loadFailed": "Failed to load configuration drift records. Please try again later"
+      }
+    },
+    "events": {
+      "title": "Domain Event Stream",
+      "subtitle": "Consume resource mutations, discovery reports, relation changes, and drift events via monotonic since_id cursor",
+      "empty": "No domain events found for the current filters",
+      "cursorLabel": "Cursor #{{cursor}}",
+      "columns": {
+        "eventType": "Event type",
+        "resource": "Target resource",
+        "business": "Business",
+        "summary": "Summary",
+        "actor": "Actor",
+        "occurredAt": "Occurred at"
+      },
+      "actions": {
+        "pullIncremental": "Pull incremental"
+      },
+      "placeholders": {
+        "eventType": "Filter by event type",
+        "resourceId": "Resource ID"
+      },
+      "messages": {
+        "loadFailed": "Failed to load domain events. Please try again later",
+        "noNewEvents": "No new incremental events available",
+        "pulledCount": "Pulled {{count}} incremental event(s)"
+      }
     }
   },
   "aiAssistant": {
@@ -2132,6 +2222,8 @@
       "get_host": "Get host details",
       "query_host_changes": "Query change records",
       "list_pool_directories": "List pool directories",
+      "analyze_resource_impact": "Analyze resource impact",
+      "query_resource_drift": "Query config drift",
       "search_knowledge": "Search knowledge base"
     },
     "citation": {

@@ -75,4 +75,6 @@ export enum ResourceKey {
 export enum AnalysisKey {
   Audit = 'audit',
   Statistics = 'statistics',
+  Drift = 'drift',
+  Events = 'events',
 }
