@@ -59,7 +59,7 @@ type AuthUserProfile struct {
 	Username    string    `json:"username"`
 	DisplayName string    `json:"display_name"`
 	Roles       []string  `json:"roles"`
-	BusinessIDs []uint64  `json:"business_ids"`
+	BusinessIDs []uint64  `json:"business_ids,omitempty"`
 }
 
 type AuthLoginResponse struct {
@@ -75,7 +75,7 @@ type AuthManagedUser struct {
 	DisplayName string     `json:"display_name"`
 	Status      string     `json:"status"`
 	Role        string     `json:"role"`
-	BusinessIDs []uint64   `json:"business_ids"`
+	BusinessIDs []uint64   `json:"business_ids,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
@@ -102,14 +102,14 @@ type AuthCreateUserRequest struct {
 	DisplayName string   `json:"display_name" binding:"required,min=1,max=128"`
 	Password    string   `json:"password" binding:"required,min=8,max=128"`
 	Role        string   `json:"role" binding:"required"`
-	BusinessIDs []uint64 `json:"business_ids"`
+	BusinessIDs []uint64 `json:"business_ids,omitempty"`
 }
 
 type AuthUpdateUserRequest struct {
 	DisplayName string   `json:"display_name" binding:"required,min=1,max=128"`
 	Status      string   `json:"status" binding:"required"`
 	Role        string   `json:"role" binding:"required"`
-	BusinessIDs []uint64 `json:"business_ids"`
+	BusinessIDs []uint64 `json:"business_ids,omitempty"`
 }
 
 type AuthResetPasswordRequest struct {

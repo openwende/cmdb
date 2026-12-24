@@ -1,67 +1,32 @@
 import axios from '../axiosInstance';
+import type {
+  AuthCreateUserRequest,
+  AuthListUsersResponse,
+  AuthLoginRequest,
+  AuthLoginResponse,
+  AuthManagedUser,
+  AuthResetPasswordRequest,
+  AuthUpdateUserRequest,
+  AuthUserOption,
+  AuthUserOptionsResponse,
+  AuthUserProfile,
+  ResetPasswordResponse,
+} from '../generated/schema';
 
-export interface AuthUserProfile {
-  id: string;
-  username: string;
-  display_name: string;
-  roles: string[];
-  business_ids?: number[];
-}
+export type {
+  AuthListUsersResponse,
+  AuthLoginRequest,
+  AuthLoginResponse,
+  AuthManagedUser,
+  AuthUserOption,
+  AuthUserOptionsResponse,
+  AuthUserProfile,
+};
 
-export interface AuthManagedUser {
-  id: string;
-  username: string;
-  display_name: string;
-  status: string;
-  role: string;
-  business_ids?: number[];
-  created_at: string;
-  updated_at: string;
-  last_login_at?: string | null;
-}
+export type CreateAuthUserPayload = AuthCreateUserRequest;
+export type UpdateAuthUserPayload = AuthUpdateUserRequest;
 
-export interface AuthListUsersResponse {
-  items: AuthManagedUser[];
-  total: number;
-}
-
-export interface AuthUserOption {
-  id: string;
-  username: string;
-  display_name: string;
-}
-
-export interface AuthUserOptionsResponse {
-  items: AuthUserOption[];
-  total: number;
-}
-
-export interface AuthLoginResponse {
-  access_token: string;
-  token_type: string;
-  expires_in: number;
-  user: AuthUserProfile;
-}
-
-export interface CreateAuthUserPayload {
-  username: string;
-  display_name: string;
-  password: string;
-  role: string;
-  business_ids?: number[];
-}
-
-export interface UpdateAuthUserPayload {
-  display_name: string;
-  status: string;
-  role: string;
-  business_ids?: number[];
-}
-
-export const login = async (payload: {
-  username: string;
-  password: string;
-}): Promise<AuthLoginResponse> => {
+export const login = async (payload: AuthLoginRequest): Promise<AuthLoginResponse> => {
   return axios.post('/v1/auth/login', payload);
 };
 
@@ -90,7 +55,7 @@ export const updateAuthUser = async (
 
 export const resetAuthUserPassword = async (
   userID: string,
-  payload: { password: string },
-): Promise<{ success: boolean }> => {
+  payload: AuthResetPasswordRequest,
+): Promise<ResetPasswordResponse> => {
   return axios.put(`/v1/auth/users/${userID}/password`, payload);
 };

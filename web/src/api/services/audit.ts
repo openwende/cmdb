@@ -1,4 +1,5 @@
 import axios from '../axiosInstance';
+import type { AuditLogEntry, CodeEnvelope_AuditListData } from '../generated/schema';
 
 export type AuditType = 'host' | 'business' | 'resource';
 
@@ -21,13 +22,8 @@ export interface AuditQueryParams {
   page_size?: number;
 }
 
-export interface AuditLogRaw {
-  id: number;
+export interface AuditLogRaw extends Omit<AuditLogEntry, 'audit_type' | 'operation_detail'> {
   audit_type: AuditType;
-  user: string;
-  resource_type: string;
-  action: string;
-  operate_from: string;
   operation_detail: {
     details: {
       pre_data: Record<string, unknown> | null;
@@ -36,15 +32,9 @@ export interface AuditLogRaw {
     };
     bk_obj_id: string;
   };
-  operation_time: string;
-  bk_biz_id: number;
-  biz_name: string;
-  resource_id: number;
-  resource_name: string;
 }
 
-export interface AuditListResponse {
-  code: number;
+export interface AuditListResponse extends Omit<CodeEnvelope_AuditListData, 'data'> {
   data: {
     count: number;
     info: AuditLogRaw[];

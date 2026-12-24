@@ -1,6 +1,12 @@
-.PHONY: check check-server check-server-pg check-web check-ai test-e2e
+.PHONY: check check-server check-server-pg check-web check-ai test-e2e gen-contract check-contract
 
 check: check-server check-web check-ai
+
+gen-contract:
+	cd server && go run ./cmd/gen-contract
+
+check-contract:
+	cd server && go run ./cmd/gen-contract --check
 
 check-server:
 	cd server && test -z "$$(gofmt -l .)"

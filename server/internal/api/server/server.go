@@ -2,11 +2,18 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/openwende/cmdb/server/internal/mcpserver"
 	"github.com/openwende/cmdb/server/internal/storage"
@@ -50,6 +57,68 @@ func New(cfg *config.Config, db *storage.Database, opts Options) *Server {
 // Handler returns the underlying HTTP handler (useful for tests).
 func (s *Server) Handler() http.Handler {
 	return s.router
+}
+
+// Routes returns every registered Gin route on this server.
+func (s *Server) Routes() []gin.RouteInfo {
+	return s.router.Routes()
+}
+
+var registerContractNoopDriverOnce sync.Once
+
+type contractNoopDriver struct{}
+type contractNoopConn struct{}
+
+func (contractNoopDriver) Open(string) (driver.Conn, error) { return contractNoopConn{}, nil }
+func (contractNoopConn) Prepare(string) (driver.Stmt, error) {
+	return nil, driver.ErrSkip
+}
+func (contractNoopConn) Close() error              { return nil }
+func (contractNoopConn) Begin() (driver.Tx, error) { return nil, driver.ErrSkip }
+func (contractNoopConn) Ping(context.Context) error {
+	return nil
+}
+
+// LiveRoutes constructs the canonical HTTP route table without requiring a live
+// database connection, used by OpenAPI/TypeScript contract generation and drift tests.
+func LiveRoutes() ([]gin.RouteInfo, error) {
+	prevMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	defer gin.SetMode(prevMode)
+
+	registerContractNoopDriverOnce.Do(func() {
+		sql.Register("cmdb_contract_noop", contractNoopDriver{})
+	})
+	sqlDB, err := sql.Open("cmdb_contract_noop", "")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = sqlDB.Close() }()
+
+	gormDB, err := gorm.Open(
+		postgres.New(postgres.Config{Conn: sqlDB, PreferSimpleProtocol: true}),
+		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg := &config.Config{
+		Server: config.ServerConfig{
+			Mode:      "test",
+			UploadDir: os.TempDir(),
+		},
+		Auth: config.AuthConfig{
+			JWT: config.JWTConfig{
+				Secret:            "contract-inspection-only-not-used-for-signing-123456",
+				Issuer:            "cmdb-contract",
+				AccessTokenExpiry: time.Hour,
+			},
+		},
+	}
+
+	srv := New(cfg, storage.NewDatabaseFromGORM(gormDB), Options{Version: "contract"})
+	return srv.Routes(), nil
 }
 
 func (s *Server) setupRoutes(db *storage.Database) {
