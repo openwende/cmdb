@@ -1,5 +1,7 @@
 # CMDB 功能开发路线图
 
+> **状态说明：** 本文为早期对照 BK-CMDB 整理的功能清单，其中认证（JWT + 三角色）、服务模板、进程模板、集群模板、资源目录和 MCP + AI 调查助手等能力已落地或部分落地。**当前权威的阶段规划（P0–P4）与演进优先级请以 [ARCHITECTURE_DIRECTION.md](./ARCHITECTURE_DIRECTION.md) §5 为准。**
+
 基于 bk-cmdb 功能对比分析，按重要优先级排序的开发清单。
 
 ---

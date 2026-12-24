@@ -17,18 +17,22 @@ import (
 
 // stubInstanceService 是 instance.Service 接口的测试替身：BatchCreateInstances / ListInstances 返回固定数据。
 type stubInstanceService struct {
-	created   []types.Instance
-	listed    []types.Instance
-	listTotal int64
+	created      []types.Instance
+	listed       []types.Instance
+	listTotal    int64
+	lastTenantID string
 }
 
 func (s *stubInstanceService) CreateInstance(ctx context.Context, tenantID, modelName string, req *types.CreateInstanceRequest) (*types.Instance, error) {
-	return nil, nil
+	s.lastTenantID = tenantID
+	return &types.Instance{ID: uuid.New()}, nil
 }
 func (s *stubInstanceService) BatchCreateInstances(ctx context.Context, tenantID, modelName string, req *types.BatchCreateInstanceRequest) ([]types.Instance, error) {
+	s.lastTenantID = tenantID
 	return s.created, nil
 }
 func (s *stubInstanceService) ListInstances(ctx context.Context, tenantID, modelName string, params types.QueryParams) ([]types.Instance, int64, error) {
+	s.lastTenantID = tenantID
 	return s.listed, s.listTotal, nil
 }
 
@@ -99,4 +103,56 @@ func TestListInstancesEnvelope(t *testing.T) {
 	assert.Equal(t, float64(1), pagination["page"])
 	assert.Equal(t, float64(20), pagination["page_size"])
 	assert.Equal(t, float64(3), pagination["total"])
+}
+
+func TestInstanceHandlerIgnoresSpoofedTenantHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	stub := &stubInstanceService{
+		created:   []types.Instance{{ID: uuid.New()}},
+		listed:    []types.Instance{},
+		listTotal: 0,
+	}
+	handler := NewInstanceHandler(stub)
+	router := gin.New()
+	router.POST("/models/:name/instances", handler.CreateInstance)
+	router.POST("/models/:name/instances/batch", handler.BatchCreateInstances)
+	router.GET("/models/:name/instances", handler.ListInstances)
+
+	spoofedTenant := "11111111-1111-1111-1111-111111111111"
+
+	t.Run("CreateInstance", func(t *testing.T) {
+		stub.lastTenantID = ""
+		req := httptest.NewRequest(http.MethodPost, "/models/host/instances", strings.NewReader(`{"properties":{"k":"v"}}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Tenant-ID", spoofedTenant)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+		assert.Equal(t, types.SystemTenantID, stub.lastTenantID)
+	})
+
+	t.Run("BatchCreateInstances", func(t *testing.T) {
+		stub.lastTenantID = ""
+		req := httptest.NewRequest(http.MethodPost, "/models/host/instances/batch", strings.NewReader(`{"instances":[{"properties":{"k":"v"}}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Tenant-ID", spoofedTenant)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusCreated, w.Code)
+		assert.Equal(t, types.SystemTenantID, stub.lastTenantID)
+	})
+
+	t.Run("ListInstances", func(t *testing.T) {
+		stub.lastTenantID = ""
+		req := httptest.NewRequest(http.MethodGet, "/models/host/instances", nil)
+		req.Header.Set("X-Tenant-ID", spoofedTenant)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, types.SystemTenantID, stub.lastTenantID)
+	})
 }

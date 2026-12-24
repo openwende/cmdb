@@ -9,9 +9,10 @@ import (
 )
 
 func RegisterResourceGraphRoutes(router *gin.Engine, db *gorm.DB) {
-	service := resource_graph.NewService(db)
-	handler := handlers.NewResourceGraphHandler(service)
+	registerResourceGraphRoutes(router, handlers.NewResourceGraphHandler(resource_graph.NewService(db)))
+}
 
+func registerResourceGraphRoutes(router *gin.Engine, handler *handlers.ResourceGraphHandler) {
 	v2 := router.Group("/api/v2")
 	{
 		v2.GET("/types", handler.ListTypes)

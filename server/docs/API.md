@@ -36,7 +36,7 @@
 
 **公共请求头**:
 - `Content-Type: application/json`
-- `X-Tenant-ID: <tenant-uuid>` (动态模型引擎接口需要，可选，默认测试租户)
+- `Authorization: Bearer <access_token>`（除 `/health` 与 `/api/v1/auth/login` 外必填；当前为单租户模式，服务端固定使用 `SystemTenantID`，忽略客户端 `X-Tenant-ID` 请求头）
 
 ---
 
@@ -390,7 +390,7 @@ POST /api/v1/models/:name/attributes
 **请求**:
 ```http
 POST /api/v1/models/:name/instances
-X-Tenant-ID: <tenant-uuid>
+Authorization: Bearer <access_token>
 ```
 
 #### 2. 批量创建实例
@@ -398,7 +398,7 @@ X-Tenant-ID: <tenant-uuid>
 **请求**:
 ```http
 POST /api/v1/models/:name/instances/batch
-X-Tenant-ID: <tenant-uuid>
+Authorization: Bearer <access_token>
 ```
 
 #### 3. 列出实例
@@ -406,7 +406,7 @@ X-Tenant-ID: <tenant-uuid>
 **请求**:
 ```http
 GET /api/v1/models/:name/instances?page=1&page_size=20
-X-Tenant-ID: <tenant-uuid>
+Authorization: Bearer <access_token>
 ```
 
 ---
@@ -454,12 +454,12 @@ X-Tenant-ID: <tenant-uuid>
 
 ## 注意事项
 
-1. **UUID格式**: 所有ID字段必须是有效的UUID v4格式
-2. **租户隔离**: 动态模型引擎API需要 `X-Tenant-ID` 请求头
+1. **认证与角色**: 除 `/health` 与 `/api/v1/auth/login` 外均需携带 `Authorization: Bearer <access_token>`；`GET/HEAD` 任意已登录角色可读，写操作需 `admin` 或 `editor`
+2. **租户策略**: 当前为单租户模式，所有接口统一使用服务端 `SystemTenantID`，不读取客户端 `X-Tenant-ID` 请求头
 3. **分页**: 列表接口默认返回20条数据，最大100条
 4. **软删除**: 删除操作为软删除（设置 deleted_at 字段）
 5. **IP唯一性**: 同一云区域内的主机IP地址必须唯一
-6. **资源池**: 主机的 business_id 为 NULL 表示在资源池中
+6. **资源池与归属**: 主机归属统一由 `host_node_memberships` 表达（资源池目录或业务模块）
 
 ---
 

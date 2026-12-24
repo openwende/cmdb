@@ -26,17 +26,10 @@
 
 ## 🏗️ 架构和设计
 
-### 系统架构
-- **[系统架构文档](ARCHITECTURE.md)** - 完整的系统架构和核心设计决策
-  - 三层架构设计（Handler → Service → Repository）
-  - 云区域隔离设计（基于蓝鲸 CMDB 理念）
-  - 主机标识策略（三级标识体系）
-  - 资源池管理
-  - 动态模型引擎
-  - 性能优化（N+1 查询修复：50-500 倍提升）
-  - 安全性设计
-  - 数据模型设计
-  - 部署架构
+### 架构方向与系统设计
+- **[架构方向与决策（权威）](ARCHITECTURE_DIRECTION.md)** - 当前目标架构、P0–P4 收敛状态与 ADR 决策记录（优先阅读）
+- **[P1 真相层收敛实施记录](P1-truth-layer-convergence.md)** - 主线模型与主机归属收敛说明
+- **[系统架构文档](ARCHITECTURE.md)** - 早期模块设计与核心概念说明（部分细节已随演进更新，参见文档顶部说明）
 
 ### 测试文档
 - **[测试指南](TESTING.md)** - 测试框架和最佳实践
@@ -133,9 +126,10 @@
 4. 使用 `scripts/demo-api.sh` 了解 API 调用流程
 
 ### 🏗️ 架构师
-1. **[系统架构文档](ARCHITECTURE.md)** - 完整架构设计
-2. **[产品路线图](ROADMAP.md)** - 技术规划
-3. **[更新日志](CHANGELOG.md)** - 技术演进历史
+1. **[架构方向与决策](ARCHITECTURE_DIRECTION.md)** - 当前目标架构、收敛路线与 ADR 决策
+2. **[系统架构文档](ARCHITECTURE.md)** - 核心模块与设计背景
+3. **[产品路线图](ROADMAP.md)** - 早期功能规划对照
+4. **[更新日志](CHANGELOG.md)** - 技术演进历史
 
 ### 🔧 运维工程师
 1. **[快速开始指南](QUICKSTART.md)** - 部署和维护
@@ -293,8 +287,8 @@ A: 查看 [系统架构文档 - 性能优化](ARCHITECTURE.md#性能优化)
 
 ### 获取支持
 
-- **GitHub Issues**: [项目 Issues](https://github.com/openwende/cmdb/server/issues)
-- **文档反馈**: 如发现文档问题，请提交 Issue 或 PR
+- **GitHub Issues**: [项目 Issues](https://github.com/openwende/cmdb/issues)
+- **文档反馈**: 如发现文档问题，请提交 Issue
 
 ---
 
@@ -309,6 +303,6 @@ A: 查看 [系统架构文档 - 性能优化](ARCHITECTURE.md#性能优化)
 
 ---
 
-**文档版本**: v2.0
-**最后更新**: 2026-02-09
+**文档版本**: v2.1
+**最后更新**: 2026-12-24
 **维护者**: Wende CMDB Team

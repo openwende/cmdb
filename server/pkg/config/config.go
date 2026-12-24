@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -33,18 +35,19 @@ type ServerConfig struct {
 	ReadTimeout  time.Duration `yaml:"read_timeout" mapstructure:"read_timeout" env:"SERVER_READ_TIMEOUT"`
 	WriteTimeout time.Duration `yaml:"write_timeout" mapstructure:"write_timeout" env:"SERVER_WRITE_TIMEOUT"`
 	IdleTimeout  time.Duration `yaml:"idle_timeout" mapstructure:"idle_timeout" env:"SERVER_IDLE_TIMEOUT"`
+	UploadDir    string        `yaml:"upload_dir" mapstructure:"upload_dir" env:"SERVER_UPLOAD_DIR"`
 	CORS         CORSConfig    `yaml:"cors" mapstructure:"cors"`
 }
 
 // CORSConfig represents CORS configuration
 type CORSConfig struct {
-	Enabled          bool     `yaml:"enabled" env:"CORS_ENABLED"`
-	AllowOrigins     []string `yaml:"allow_origins" env:"CORS_ALLOW_ORIGINS"`
-	AllowMethods     []string `yaml:"allow_methods" env:"CORS_ALLOW_METHODS"`
-	AllowHeaders     []string `yaml:"allow_headers" env:"CORS_ALLOW_HEADERS"`
-	ExposeHeaders    []string `yaml:"expose_headers" env:"CORS_EXPOSE_HEADERS"`
-	AllowCredentials bool     `yaml:"allow_credentials" env:"CORS_ALLOW_CREDENTIALS"`
-	MaxAge           int      `yaml:"max_age" env:"CORS_MAX_AGE"`
+	Enabled          bool     `yaml:"enabled" mapstructure:"enabled" env:"CORS_ENABLED"`
+	AllowOrigins     []string `yaml:"allow_origins" mapstructure:"allow_origins" env:"CORS_ALLOW_ORIGINS"`
+	AllowMethods     []string `yaml:"allow_methods" mapstructure:"allow_methods" env:"CORS_ALLOW_METHODS"`
+	AllowHeaders     []string `yaml:"allow_headers" mapstructure:"allow_headers" env:"CORS_ALLOW_HEADERS"`
+	ExposeHeaders    []string `yaml:"expose_headers" mapstructure:"expose_headers" env:"CORS_EXPOSE_HEADERS"`
+	AllowCredentials bool     `yaml:"allow_credentials" mapstructure:"allow_credentials" env:"CORS_ALLOW_CREDENTIALS"`
+	MaxAge           int      `yaml:"max_age" mapstructure:"max_age" env:"CORS_MAX_AGE"`
 }
 
 // DatabaseConfig represents database configuration
@@ -109,14 +112,14 @@ type SessionConfig struct {
 
 // LogConfig represents logging configuration
 type LogConfig struct {
-	Level      string `yaml:"level" env:"LOG_LEVEL"`   // debug, info, warn, error
-	Format     string `yaml:"format" env:"LOG_FORMAT"` // json, text
-	Output     string `yaml:"output" env:"LOG_OUTPUT"` // stdout, stderr, file
-	Filename   string `yaml:"filename" env:"LOG_FILENAME"`
-	MaxSize    int    `yaml:"max_size" env:"LOG_MAX_SIZE"` // MB
-	MaxBackups int    `yaml:"max_backups" env:"LOG_MAX_BACKUPS"`
-	MaxAge     int    `yaml:"max_age" env:"LOG_MAX_AGE"` // days
-	Compress   bool   `yaml:"compress" env:"LOG_COMPRESS"`
+	Level      string `yaml:"level" mapstructure:"level" env:"LOG_LEVEL"`    // debug, info, warn, error
+	Format     string `yaml:"format" mapstructure:"format" env:"LOG_FORMAT"` // json, text
+	Output     string `yaml:"output" mapstructure:"output" env:"LOG_OUTPUT"` // stdout, stderr, file
+	Filename   string `yaml:"filename" mapstructure:"filename" env:"LOG_FILENAME"`
+	MaxSize    int    `yaml:"max_size" mapstructure:"max_size" env:"LOG_MAX_SIZE"` // MB
+	MaxBackups int    `yaml:"max_backups" mapstructure:"max_backups" env:"LOG_MAX_BACKUPS"`
+	MaxAge     int    `yaml:"max_age" mapstructure:"max_age" env:"LOG_MAX_AGE"` // days
+	Compress   bool   `yaml:"compress" mapstructure:"compress" env:"LOG_COMPRESS"`
 }
 
 // Load loads configuration from files and environment variables
@@ -153,6 +156,7 @@ func Load(configPath string) (*Config, error) {
 	if err := v.Unmarshal(&config, func(cfg *mapstructure.DecoderConfig) {
 		cfg.DecodeHook = mapstructure.ComposeDecodeHookFunc(
 			mapstructure.StringToTimeDurationHookFunc(),
+			mapstructure.StringToSliceHookFunc(","),
 		)
 	}); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
@@ -175,13 +179,22 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("server.read_timeout", "10s")
 	v.SetDefault("server.write_timeout", "10s")
 	v.SetDefault("server.idle_timeout", "60s")
+	v.SetDefault("server.upload_dir", filepath.Join(os.TempDir(), "cmdb-uploads"))
 
 	// CORS defaults
 	v.SetDefault("server.cors.enabled", true)
 	v.SetDefault("server.cors.allow_origins", []string{"*"})
 	v.SetDefault("server.cors.allow_methods", []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"})
-	v.SetDefault("server.cors.allow_headers", []string{"*"})
-	v.SetDefault("server.cors.allow_credentials", true)
+	v.SetDefault("server.cors.allow_headers", []string{
+		"Authorization",
+		"Content-Type",
+		"Accept",
+		"Origin",
+		"Cache-Control",
+		"X-Requested-With",
+	})
+	v.SetDefault("server.cors.expose_headers", []string{})
+	v.SetDefault("server.cors.allow_credentials", false)
 	v.SetDefault("server.cors.max_age", 86400)
 
 	// Database defaults

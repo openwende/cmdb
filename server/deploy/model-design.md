@@ -2,7 +2,8 @@
 
 > **版本**: v1.0  
 > **日期**: 2026-01-12  
-> **状态**: 设计完成，待实施
+> **状态**: 🗄️ 历史提案（已由 [ARCHITECTURE_DIRECTION.md](../docs/ARCHITECTURE_DIRECTION.md) ADR-4 取代）  
+> 按 10 万规模定位与 ADR-4 决策，P2 将以 B 套（`dynamic_models` / `resources`）为主体吸收 A 套，并退役本方案中引入的 `model_instances` LIST 分区表。
 
 ---
 

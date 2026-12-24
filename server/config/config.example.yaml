@@ -10,9 +10,11 @@ server:
   read_timeout: "10s"
   write_timeout: "10s"
   idle_timeout: "60s"
-  
+  upload_dir: "/tmp/cmdb-uploads"
+
   cors:
     enabled: true
+    # In production, restrict allow_origins to explicit trusted frontend origins.
     allow_origins:
       - "*"
     allow_methods:
@@ -22,8 +24,14 @@ server:
       - "DELETE"
       - "OPTIONS"
     allow_headers:
-      - "*"
-    allow_credentials: true
+      - "Authorization"
+      - "Content-Type"
+      - "Accept"
+      - "Origin"
+      - "Cache-Control"
+      - "X-Requested-With"
+    expose_headers: []
+    allow_credentials: false
     max_age: 86400
 
 database:

@@ -1,5 +1,13 @@
 # 系统架构文档
 
+> **阅读提示：** 本文档保留早期核心模块设计说明，部分表字段与目录示例已随演进发生变化。**当前权威架构目标、收敛状态与 ADR 决策请以 [ARCHITECTURE_DIRECTION.md](./ARCHITECTURE_DIRECTION.md) 为准。**
+>
+> 当前代码关键变化摘要：
+> - 应用入口为 `cmd/business-server`（非 `cmd/server`），Go 版本要求见 `server/go.mod`（当前 `1.26.0`）。
+> - 主机表核心 IP 字段为 `primary_ip`（`INET`）+ `ip_addresses`（`INET[]`），主机归属统一由 `host_node_memberships` 表达（旧三表已退役）。
+> - 业务拓扑以主线模型 `mainline_instances`（`LTREE`）为读真相；面向 AI Agent 的只读工具通过 `/mcp`（Streamable HTTP + Bearer JWT）暴露。
+> - 当前为单租户模式（固定使用 `SystemTenantID`），不信任客户端 `X-Tenant-ID` 请求头。
+
 本文档描述 Wende CMDB Server 的系统架构、核心设计决策和关键技术实现。
 
 ## 📐 系统架构概览
@@ -41,29 +49,27 @@
 ```
 server/
 ├── cmd/
-│   └── server/              # 应用入口
+│   └── business-server/     # 应用入口
 ├── internal/
 │   ├── api/
 │   │   ├── handlers/        # API处理器（HTTP层）
-│   │   └── server/          # HTTP服务器和路由
+│   │   └── server/          # HTTP服务器、统一依赖装配与路由
+│   ├── auth/                # JWT 与角色认证中间件
+│   ├── mcpserver/           # 面向 Agent 的只读 MCP 服务（/mcp）
 │   ├── core/                # 核心业务逻辑
 │   │   ├── business/        # 业务管理
 │   │   ├── host/            # 主机管理
+│   │   ├── host_membership/ # 主机归属单一写入通道
+│   │   ├── mainline/        # 主线模型（拓扑树）
 │   │   ├── topology/        # 拓扑管理
 │   │   ├── process/         # 进程模板
 │   │   ├── cloud_area/      # 云区域管理
 │   │   └── dynamic_model/   # 动态模型引擎
 │   ├── storage/             # 数据访问层
-│   │   ├── business_repository.go
-│   │   ├── host_repository.go
-│   │   └── ...
 │   ├── types/               # 数据类型定义
-│   │   ├── business.go
-│   │   ├── host.go
-│   │   └── ...
 │   ├── import_export/       # 导入导出功能
 │   └── migration/           # 数据迁移工具
-├── migrations/              # 数据库迁移文件
+├── migrations/              # 数据库迁移文件（golang-migrate）
 ├── docs/                    # 文档
 └── examples/               # 示例代码
 ```

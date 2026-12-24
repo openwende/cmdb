@@ -13,8 +13,10 @@ import (
 func RegisterAuditRoutes(router *gin.Engine, db *gorm.DB) {
 	repo := storage.NewAuditRepository(db)
 	service := auditcore.NewService(repo)
-	handler := handlers.NewAuditHandler(service)
+	registerAuditRoutes(router, handlers.NewAuditHandler(service))
+}
 
+func registerAuditRoutes(router *gin.Engine, handler *handlers.AuditHandler) {
 	v1 := router.Group("/api/v1")
 	{
 		v1.GET("/audit", handler.ListAuditLogs)

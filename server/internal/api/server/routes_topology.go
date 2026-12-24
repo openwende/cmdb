@@ -17,63 +17,63 @@ func RegisterTopologyRoutes(router *gin.Engine, db *gorm.DB) {
 
 // RegisterTopologyRoutesWithBusinessHandler 注册业务拓扑路由，并将空闲机池初始化器注入 businessHandler
 func RegisterTopologyRoutesWithBusinessHandler(router *gin.Engine, db *gorm.DB, businessHandler *handlers.BusinessHandler) {
-	// 创建服务（真相层:topology.Service 写 sets/modules + 双写 mainline,读经 mainline 主线树）
 	mainlineService := mainline.NewService(db)
-	// 主机归属统一通道（唯一写入点，只写 host_node_memberships），注入 topology service
 	hms := host_membership.NewService(db, host_membership.NewResourceHistoryAuditRecorder())
 	service := topology.NewService(db, mainlineService, topology.WithHostMembership(hms))
 	aggregateService := topology.NewAggregateService(db, service, mainlineService)
 	handler := handlers.NewTopologyHandler(service, aggregateService)
 
-	// 将空闲机池初始化器注入到业务创建流程
 	if businessHandler != nil {
 		businessHandler.SetTopologyInitializer(service.InitializeBusinessTopology)
 	}
 
-	// API v1 路由组
+	registerTopologyRoutes(router, handler)
+}
+
+func registerTopologyRoutes(router *gin.Engine, handler *handlers.TopologyHandler) {
 	v1 := router.Group("/api/v1/topology")
 	{
 		// ========== 拓扑树 ==========
-		v1.GET("/tree", handler.GetTopologyTree)                    // 获取拓扑树
-		v1.GET("/nodes/:id", handler.GetNodeDetail)                 // 获取节点聚合详情
-		v1.GET("/nodes/:id/hosts", handler.GetNodeHosts)            // 获取节点下的主机列表
-		v1.GET("/node-children/:type/:id", handler.GetNodeChildren) // 获取节点子节点（懒加载）
-		v1.GET("/statistics", handler.GetStatistics)                // 获取统计信息
+		v1.GET("/tree", handler.GetTopologyTree)
+		v1.GET("/nodes/:id", handler.GetNodeDetail)
+		v1.GET("/nodes/:id/hosts", handler.GetNodeHosts)
+		v1.GET("/node-children/:type/:id", handler.GetNodeChildren)
+		v1.GET("/statistics", handler.GetStatistics)
 
 		// ========== 集群（Set）==========
 		setsAPI := v1.Group("/sets")
 		{
-			setsAPI.POST("", handler.CreateSet)        // 创建集群
-			setsAPI.GET("", handler.ListSets)          // 列出集群（需要 business_id）
-			setsAPI.GET("/:id", handler.GetSet)        // 获取集群详情
-			setsAPI.PUT("/:id", handler.UpdateSet)     // 更新集群
-			setsAPI.DELETE("/:id", handler.DeleteSet)  // 删除集群
-			setsAPI.POST("/:id/move", handler.MoveSet) // 移动集群到另一个业务
+			setsAPI.POST("", handler.CreateSet)
+			setsAPI.GET("", handler.ListSets)
+			setsAPI.GET("/:id", handler.GetSet)
+			setsAPI.PUT("/:id", handler.UpdateSet)
+			setsAPI.DELETE("/:id", handler.DeleteSet)
+			setsAPI.POST("/:id/move", handler.MoveSet)
 		}
 
 		// ========== 模块（Module）==========
 		modulesAPI := v1.Group("/modules")
 		{
-			modulesAPI.POST("", handler.CreateModule)            // 创建模块
-			modulesAPI.GET("", handler.ListModules)              // 列出模块（需要 set_id 或 business_id）
-			modulesAPI.GET("/:id", handler.GetModule)            // 获取模块详情
-			modulesAPI.PUT("/:id", handler.UpdateModule)         // 更新模块
-			modulesAPI.DELETE("/:id", handler.DeleteModule)      // 删除模块
-			modulesAPI.POST("/:id/move", handler.MoveModule)     // 移动模块到另一个集群
-			modulesAPI.GET("/:id/hosts", handler.GetModuleHosts) // 获取模块下的主机
+			modulesAPI.POST("", handler.CreateModule)
+			modulesAPI.GET("", handler.ListModules)
+			modulesAPI.GET("/:id", handler.GetModule)
+			modulesAPI.PUT("/:id", handler.UpdateModule)
+			modulesAPI.DELETE("/:id", handler.DeleteModule)
+			modulesAPI.POST("/:id/move", handler.MoveModule)
+			modulesAPI.GET("/:id/hosts", handler.GetModuleHosts)
 		}
 
 		// ========== 主机转移 ==========
 		hostsAPI := v1.Group("/hosts")
 		{
-			hostsAPI.POST("/transfer", handler.TransferHosts)               // 转移主机到目标模块
-			hostsAPI.POST("/transfer-to-pool", handler.TransferHostsToPool) // 转移主机到资源池
+			hostsAPI.POST("/transfer", handler.TransferHosts)
+			hostsAPI.POST("/transfer-to-pool", handler.TransferHostsToPool)
 		}
 
 		// ========== 业务拓扑初始化 ==========
 		businessesAPI := v1.Group("/businesses")
 		{
-			businessesAPI.POST("/:id/initialize", handler.InitializeBusinessTopology) // 初始化业务拓扑
+			businessesAPI.POST("/:id/initialize", handler.InitializeBusinessTopology)
 		}
 	}
 }

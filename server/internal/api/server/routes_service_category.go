@@ -9,9 +9,10 @@ import (
 )
 
 func RegisterServiceCategoryRoutes(router *gin.Engine, db *gorm.DB) {
-	service := service_category.NewService(db)
-	handler := handlers.NewServiceCategoryHandler(service)
+	registerServiceCategoryRoutes(router, handlers.NewServiceCategoryHandler(service_category.NewService(db)))
+}
 
+func registerServiceCategoryRoutes(router *gin.Engine, handler *handlers.ServiceCategoryHandler) {
 	v1 := router.Group("/api/v1")
 	{
 		v1.GET("/service-categories", handler.ListCategories)

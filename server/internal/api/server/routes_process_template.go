@@ -13,9 +13,10 @@ import (
 
 // RegisterProcessRoutes 注册进程管理相关路由
 func RegisterProcessRoutes(router *gin.Engine, db *gorm.DB) {
-	processService := process.NewService(db)
-	handler := handlers.NewProcessHandler(processService)
+	registerProcessRoutes(router, handlers.NewProcessHandler(process.NewService(db)))
+}
 
+func registerProcessRoutes(router *gin.Engine, handler *handlers.ProcessHandler) {
 	v1 := router.Group("/api/v1")
 	{
 		// 进程模板
@@ -50,9 +51,10 @@ func RegisterProcessRoutes(router *gin.Engine, db *gorm.DB) {
 
 // RegisterServiceTemplateRoutes 注册服务模板相关路由
 func RegisterServiceTemplateRoutes(router *gin.Engine, db *gorm.DB) {
-	templateService := service_template.NewService(db)
-	handler := handlers.NewServiceTemplateHandler(templateService)
+	registerServiceTemplateRoutes(router, handlers.NewServiceTemplateHandler(service_template.NewService(db)))
+}
 
+func registerServiceTemplateRoutes(router *gin.Engine, handler *handlers.ServiceTemplateHandler) {
 	v1 := router.Group("/api/v1")
 	{
 		// 服务模板
@@ -83,11 +85,12 @@ func RegisterServiceTemplateRoutes(router *gin.Engine, db *gorm.DB) {
 
 // RegisterResourcePoolRoutes 注册资源池相关路由
 func RegisterResourcePoolRoutes(router *gin.Engine, db *gorm.DB) {
-	// 主机归属统一通道（唯一写入点，只写 host_node_memberships），注入 resource_directory service
 	hms := host_membership.NewService(db, host_membership.NewResourceHistoryAuditRecorder())
 	dirService := resource_directory.NewService(db, resource_directory.WithHostMembership(hms))
-	handler := handlers.NewResourceDirectoryHandler(dirService)
+	registerResourcePoolRoutes(router, handlers.NewResourceDirectoryHandler(dirService))
+}
 
+func registerResourcePoolRoutes(router *gin.Engine, handler *handlers.ResourceDirectoryHandler) {
 	v1 := router.Group("/api/v1/resource-pool")
 	{
 		// 资源目录

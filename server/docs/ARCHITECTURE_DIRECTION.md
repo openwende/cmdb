@@ -73,13 +73,13 @@
 
 自底向上推进：AI 能力依赖下面各层的数据质量。
 
-| 阶段 | 目标 | 状态（2026-11-09 按代码核实） |
+| 阶段 | 目标 | 状态（2026-12-24 按代码核实） |
 |---|---|---|
 | P0 稳定基线 | 构建、测试、`vet` 全部通过 | 已完成 |
-| P1 数据来源收敛 | 主线模型作为业务拓扑的权威数据，主机归属统一到 `host_node_memberships` | 核心已完成，见 [实施记录](./P1-truth-layer-convergence.md)。`host_module_relations` 已删除，`core/projection` 已移除 |
-| P2 元数据统一 | 两套动态模型合一 | 未完成，`models` 和 `dynamic_models` 仍然并存 |
-| P3 关系图 | 第一层可信关系图、事件流、期望状态与实际状态 | 未完成。`core/resource_graph` 和实验性的 `/api/v2` 仍在，去留在此阶段决定 |
-| P4 AI 能力 | 自然语言查询、自动发现、影响分析、漂移检测，通过 MCP 提供 | 部分完成：MCP 服务和 [`ai/`](../../ai/README.zh-CN.md) 的调查助手已实现，自动发现、影响分析、漂移检测未开始 |
+| P1 数据来源收敛 | 主线模型作为业务拓扑的权威数据，主机归属统一到 `host_node_memberships`；补齐服务端统一装配与安全止血 | 已完成，见 [实施记录](./P1-truth-layer-convergence.md)。`host_module_relations` 等旧三表已删除，`core/projection` 已移除；`/api/v2` 仅在 `ENABLE_COMPAT_AUTOMIGRATE=true` 时挂载，`instance_handler` 已移除 `X-Tenant-ID` 请求头信任，CORS 配置与单点 Composition Root 已收口 |
+| P2 元数据统一 | 两套动态模型合一（见 ADR-4） | 未完成，方向已敲定：以 B 套（`dynamic_models` / `resources`）为主体吸收 A 套模型分组与主线标记，退役分区 `model_instances` 与 `SeedDynamicFromStatic` |
+| P3 关系图 | 第一层可信关系图、事件流、期望状态与实际状态 | 未完成。`core/resource_graph` 仍保留但 `/api/v2` 默认不挂载，去留在此阶段决定 |
+| P4 AI 能力与权限 | 自然语言查询、自动发现、影响分析、漂移检测；业务级读写权限隔离（见 ADR-5） | 部分完成：MCP 服务和 [`ai/`](../../ai/README.zh-CN.md) 的调查助手已实现；业务级权限隔离、自动发现、影响分析、漂移检测待实施 |
 
 ---
 
@@ -108,3 +108,22 @@
 **决策：** 在现有代码上分阶段收敛，不整体重写。
 
 **理由：** v2 的经历说明，绕开已有设计另写一套，结果只是多一套并存的实现。现有代码里主线模型符合设计，动态模型引擎已在使用，测试也已通过。渐进收敛让每一步都可验证，系统也能持续可用。
+
+### ADR-4：P2 动态模型二合一以 B 套为主体吸收 A 套
+
+**决策：** 以 B 套（`dynamic_models` / `dynamic_attributes` / `resources` / `relations` / `model_unique_rules`）作为唯一元模型主体，把 A 套（`models` / `model_groups` / `model_attributes` / `model_instances`）中的模型分组与主线元数据（`is_mainline`、`mainline_scope`、`mainline_level`、`mainline_parent_model_id` 等）迁移到 B 套，随后退役 A 套表、运行期 LIST 分区以及启动同步胶水 `SeedDynamicFromStatic`。
+
+**理由：**
+
+- **现有功能重心在 B 套：** 前端 90% 以上的模型管理能力（字段设计、Form Schema、唯一规则、模型/实例关联、导入导出、变更历史）均建立在 `/api/v1/dynamic-models/*` 之上；A 套仅承担模型分组和主线元数据。
+- **契合 10 万规模定位：** 退役按 `model_id` 动态 LIST 分区的 `model_instances`，消除过早优化带来的运维与测试复杂度。
+- **1.0 前轻包袱演进：** 项目处于 1.0 前早期开发阶段，无存量生产库兼容负担，允许通过新 migration 完成表结构收敛，并同步统一前后端 API 响应格式。
+
+### ADR-5：权限演进至业务级读写隔离，REST 与 MCP 复用同一过滤口径
+
+**决策：** 权限模型从当前全局三角色（`admin` / `editor` / `viewer`）演进为业务级读写隔离：`admin` 全局可见可写，非管理员仅能查看和操作其所属业务的资源与变更记录；`/mcp` 与 REST API 必须复用同一套业务权限过滤逻辑。在真正引入多租户体系之前，服务端统一使用 `SystemTenantID`，禁止信任客户端请求头（如 `X-Tenant-ID`）。
+
+**理由：**
+
+- **AI Agent 安全底线：** AI 助手转发用户 JWT 调用 `/mcp`，若不按业务隔离读权限，普通只读账号即可经由 AI 检索全库所有业务的拓扑、主机与审计记录。
+- **消除假多租户风险：** 单租户阶段读客户端可伪造的 `X-Tenant-ID` 请求头只会带来越权与数据分裂隐患。

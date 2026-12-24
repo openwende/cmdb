@@ -9,9 +9,10 @@ import (
 )
 
 func RegisterBusinessCustomFieldRoutes(router *gin.Engine, db *gorm.DB) {
-	service := business_custom_field.NewService(db)
-	handler := handlers.NewBusinessCustomFieldHandler(service)
+	registerBusinessCustomFieldRoutes(router, handlers.NewBusinessCustomFieldHandler(business_custom_field.NewService(db)))
+}
 
+func registerBusinessCustomFieldRoutes(router *gin.Engine, handler *handlers.BusinessCustomFieldHandler) {
 	v1 := router.Group("/api/v1/businesses")
 	{
 		v1.GET("/:id/custom-fields", handler.ListCustomFields)

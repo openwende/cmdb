@@ -70,6 +70,71 @@ func TestLoadReadsSecretsFromEnvironmentWithoutConfigFile(t *testing.T) {
 	require.Equal(t, "from-environment", cfg.Database.Password)
 }
 
+func TestLoadUnmarshalsCORSUploadDirAndLogFromYAMLAndEnv(t *testing.T) {
+	t.Run("yaml config", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		content := `
+server:
+  mode: test
+  upload_dir: /var/tmp/custom-uploads
+  cors:
+    enabled: true
+    allow_origins:
+      - "https://cmdb.example.com"
+      - "http://localhost:5173"
+    allow_methods:
+      - "GET"
+      - "POST"
+    allow_headers:
+      - "Authorization"
+      - "Content-Type"
+    expose_headers:
+      - "X-Request-ID"
+    allow_credentials: true
+    max_age: 3600
+log:
+  level: debug
+  format: text
+  max_size: 250
+  max_backups: 5
+  max_age: 14
+`
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		unsetEnv(t, "SERVER_MODE")
+		unsetEnv(t, "SERVER_UPLOAD_DIR")
+		unsetEnv(t, "SERVER_CORS_ALLOW_ORIGINS")
+		unsetEnv(t, "SERVER_CORS_ALLOW_CREDENTIALS")
+
+		cfg, err := Load(path)
+		require.NoError(t, err)
+		require.Equal(t, "/var/tmp/custom-uploads", cfg.Server.UploadDir)
+		require.True(t, cfg.Server.CORS.Enabled)
+		require.Equal(t, []string{"https://cmdb.example.com", "http://localhost:5173"}, cfg.Server.CORS.AllowOrigins)
+		require.Equal(t, []string{"GET", "POST"}, cfg.Server.CORS.AllowMethods)
+		require.Equal(t, []string{"Authorization", "Content-Type"}, cfg.Server.CORS.AllowHeaders)
+		require.Equal(t, []string{"X-Request-ID"}, cfg.Server.CORS.ExposeHeaders)
+		require.True(t, cfg.Server.CORS.AllowCredentials)
+		require.Equal(t, 3600, cfg.Server.CORS.MaxAge)
+		require.Equal(t, 250, cfg.Log.MaxSize)
+		require.Equal(t, 5, cfg.Log.MaxBackups)
+		require.Equal(t, 14, cfg.Log.MaxAge)
+	})
+
+	t.Run("environment overrides", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("SERVER_MODE", "test")
+		t.Setenv("SERVER_UPLOAD_DIR", "/tmp/env-uploads")
+		t.Setenv("SERVER_CORS_ALLOW_ORIGINS", "https://a.example.com,https://b.example.com")
+		t.Setenv("SERVER_CORS_ALLOW_CREDENTIALS", "true")
+
+		cfg, err := Load("")
+		require.NoError(t, err)
+		require.Equal(t, "/tmp/env-uploads", cfg.Server.UploadDir)
+		require.Equal(t, []string{"https://a.example.com", "https://b.example.com"}, cfg.Server.CORS.AllowOrigins)
+		require.True(t, cfg.Server.CORS.AllowCredentials)
+	})
+}
+
 // unsetEnv removes key for the duration of the test, restoring it afterwards.
 func unsetEnv(t *testing.T, key string) {
 	t.Helper()

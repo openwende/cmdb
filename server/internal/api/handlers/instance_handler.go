@@ -23,10 +23,7 @@ func NewInstanceHandler(service instance.Service) *InstanceHandler {
 // CreateInstance - POST /api/v1/models/:name/instances
 func (h *InstanceHandler) CreateInstance(c *gin.Context) {
 	modelName := c.Param("name")
-	tenantID := c.GetHeader("X-Tenant-ID")
-	if tenantID == "" {
-		tenantID = types.SystemTenantID
-	}
+	tenantID := types.SystemTenantID
 
 	var req types.CreateInstanceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -46,10 +43,7 @@ func (h *InstanceHandler) CreateInstance(c *gin.Context) {
 // BatchCreateInstances - POST /api/v1/models/:name/instances/batch
 func (h *InstanceHandler) BatchCreateInstances(c *gin.Context) {
 	modelName := c.Param("name")
-	tenantID := c.GetHeader("X-Tenant-ID")
-	if tenantID == "" {
-		tenantID = types.SystemTenantID
-	}
+	tenantID := types.SystemTenantID
 
 	var req types.BatchCreateInstanceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -82,10 +76,7 @@ func extractIDs(instances []types.Instance) []string {
 // ListInstances - GET /api/v1/models/:name/instances
 func (h *InstanceHandler) ListInstances(c *gin.Context) {
 	modelName := c.Param("name")
-	tenantID := c.GetHeader("X-Tenant-ID")
-	if tenantID == "" {
-		tenantID = types.SystemTenantID
-	}
+	tenantID := types.SystemTenantID
 
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))

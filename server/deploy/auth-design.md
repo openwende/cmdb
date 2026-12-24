@@ -1,8 +1,7 @@
 # 认证系统设计方案
 
-> **状态**: 📝 设计完成，待实施  
-> **优先级**: 等待 CMDB 核心功能完成后再实施  
-> **预计工作量**: 10-15 天
+> **状态**: 🗄️ 历史提案（已由当前实现与 [ARCHITECTURE_DIRECTION.md](../docs/ARCHITECTURE_DIRECTION.md) ADR-5 取代）  
+> 当前代码已内置 JWT 认证与 `admin`/`editor`/`viewer` 三角色（见 `internal/auth` 与 `migrations/`），后续权限演进按 ADR-5 推进至业务级读写隔离（REST 与 `/mcp` 复用同一过滤口径），不再单独拆分 `auth-server`。
 
 ---
 

@@ -53,6 +53,11 @@ func NewDatabase(cfg *config.DatabaseConfig) (*Database, error) {
 	return &Database{db: db, config: cfg}, nil
 }
 
+// NewDatabaseFromGORM wraps an existing GORM DB handle (primarily for tests).
+func NewDatabaseFromGORM(db *gorm.DB) *Database {
+	return &Database{db: db}
+}
+
 // DB returns the underlying GORM database instance.
 func (d *Database) DB() *gorm.DB { return d.db }
 

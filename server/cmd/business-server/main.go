@@ -10,14 +10,12 @@ import (
 	"syscall"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/openwende/cmdb/server/internal/api/server"
-	"github.com/openwende/cmdb/server/internal/core/business"
-	"github.com/openwende/cmdb/server/internal/core/instance"
 	"github.com/openwende/cmdb/server/internal/core/mainline"
-	"github.com/openwende/cmdb/server/internal/core/model"
 	"github.com/openwende/cmdb/server/internal/storage"
 	"github.com/openwende/cmdb/server/pkg/config"
-	"gorm.io/gorm"
 )
 
 // version flags
@@ -43,7 +41,8 @@ func main() {
 
 	// 表结构由 canonical 迁移(golang-migrate)创建。以下仅为开发态兼容:
 	// runtime DDL 在 canonical 已建表时幂等跳过(CREATE IF NOT EXISTS);v2 资源图表当前只在此建。
-	if os.Getenv("ENABLE_COMPAT_AUTOMIGRATE") == "true" {
+	enableCompatAutoMigrate := os.Getenv("ENABLE_COMPAT_AUTOMIGRATE") == "true"
+	if enableCompatAutoMigrate {
 		if err := storage.MigrateRuntimeAuthSupportTables(db.DB()); err != nil {
 			log.Fatalf("Failed to run runtime auth migrations: %v", err)
 		}
@@ -84,46 +83,14 @@ func main() {
 		log.Fatalf("Failed to seed dynamic-from-static data: %v", err)
 	}
 
-	// 3. Initialize Repositories & Services
-	businessRepo := storage.NewBusinessRepository(db.DB())
-	// For MVP, businessSetRepo and personnelRepo could just return the nil interface wrapper or be implemented
-	// Since service.go expects interfaces, we can mock or implement minimal versions if not fully ported yet.
-	// But based on previous exploration, storage.NewBusinessSetRepository existed.
-	// Let's assume it exists or use a wrapper.
-	// WARNING: We previously saw NewBusinessSetRepository in redundant code, if it used SQLite hacks we might need to check it.
-	// For now, let's verify if we need to clean up business_set_repository.go too.
+	// 3. Initialize HTTP Server (single composition root inside internal/api/server)
+	srv := server.New(cfg, db, server.Options{
+		Version:              version,
+		EnableCompatV2Routes: enableCompatAutoMigrate,
+		MainlineService:      mainlineService,
+	})
 
-	// Assuming storage/business_set_repository.go exists and is compatible or needs cleanup.
-	// Ideally we should have cleaned it up in the previous step if it had SQLite hacks.
-	// Let's quickly create a compatible version if it's broken, but main.go needs to compile.
-	// Re-using existing repo factories for now.
-	businessSetRepo := storage.NewBusinessSetRepository(db.DB())
-
-	// We need a personnel repo as per service definition
-	// In the original service code (Step 202 in previous turn), it accepted personnelRepo.
-	// We didn't see a NewBusinessPersonnelRepository in `internal/storage` file list earlier (Step 32 showed business_set_repository.go but no personnel one?).
-	// Wait, Step 32 showed: business.go, business_set.go, database.go.
-	// Ah, I might need to check if NewBusinessPersonnelRepository exists.
-	// If it doesn't, we pass nil as the service handles nil repo gracefully (Step 202: `if s.personnelRepo != nil`).
-
-	// Initialize Personnel Repository
-	personnelRepo := storage.NewBusinessPersonnelRepository(db.DB())
-
-	// Initialize Business Services
-	businessService := business.NewService(db.DB(), businessRepo, businessSetRepo, personnelRepo)
-
-	// Initialize Dynamic Engine Repositories
-	modelRepo := storage.NewModelRepository(db.DB())
-	instanceRepo := storage.NewInstanceRepository(db.DB())
-
-	// Initialize Dynamic Engine Services
-	modelService := model.NewService(modelRepo)
-	instanceService := instance.NewService(instanceRepo, modelRepo, db.DB(), mainlineService)
-
-	// 4. Initialize Server
-	srv := server.NewServer(cfg, businessService, modelService, instanceService, db)
-
-	// 5. Start Server with Graceful Shutdown
+	// 4. Start Server with Graceful Shutdown
 	go func() {
 		fmt.Printf("🚀 Wende CMDB Server %s (%s) build %s\n", version, commit, buildTime)
 		fmt.Printf("🌐 Server starting on %s\n", cfg.Server.GetAddress())

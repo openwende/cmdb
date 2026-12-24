@@ -9,9 +9,10 @@ import (
 )
 
 func RegisterDynamicGroupRoutes(router *gin.Engine, db *gorm.DB) {
-	service := dynamic_group.NewService(db)
-	handler := handlers.NewDynamicGroupHandler(service)
+	registerDynamicGroupRoutes(router, handlers.NewDynamicGroupHandler(dynamic_group.NewService(db)))
+}
 
+func registerDynamicGroupRoutes(router *gin.Engine, handler *handlers.DynamicGroupHandler) {
 	v1 := router.Group("/api/v1/businesses")
 	{
 		groupsAPI := v1.Group("/:id/dynamic-groups")

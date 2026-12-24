@@ -5,15 +5,19 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/openwende/cmdb/server/internal/api/handlers"
+	"github.com/openwende/cmdb/server/internal/core/host_membership"
 	"github.com/openwende/cmdb/server/internal/core/mainline"
 	"github.com/openwende/cmdb/server/internal/core/topology"
 )
 
 func RegisterMainlineRoutes(router *gin.Engine, db *gorm.DB) {
 	mainlineService := mainline.NewService(db)
-	topologyService := topology.NewService(db, mainlineService)
-	handler := handlers.NewMainlineHandler(mainlineService, topologyService)
+	hms := host_membership.NewService(db, host_membership.NewResourceHistoryAuditRecorder())
+	topologyService := topology.NewService(db, mainlineService, topology.WithHostMembership(hms))
+	registerMainlineRoutes(router, handlers.NewMainlineHandler(mainlineService, topologyService))
+}
 
+func registerMainlineRoutes(router *gin.Engine, handler *handlers.MainlineHandler) {
 	v1 := router.Group("/api/v1/mainline")
 	{
 		v1.GET("/models", handler.ListModels)
