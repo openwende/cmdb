@@ -77,8 +77,8 @@
 | P0 稳定基线 | 构建、测试、`vet` 全部通过 | 已完成 |
 | P1 数据来源收敛 | 主线模型作为业务拓扑的权威数据，主机归属统一到 `host_node_memberships`；补齐服务端统一装配与安全止血 | 已完成：`host_module_relations` 等旧三表已删除，`core/projection` 已移除，`instance_handler` 已移除 `X-Tenant-ID` 请求头信任，CORS 配置与单点 Composition Root 已收口 |
 | P2 元数据统一 | 两套动态模型合一（见 ADR-4） | 已完成：B 套（`dynamic_models` / `dynamic_attributes` / `resources`）已吸收模型分组与主线元数据，迁移 `20261224120000_unify_dynamic_models` 退役 A 套表（`models` / `model_attributes` / 分区 `model_instances`），前端全量切至 `/api/v1/model-groups` 与 `/api/v1/dynamic-models/*` 并清零 `web/src/mock/` |
-| P3 关系图 | 第一层可信关系图、事件流、期望状态与实际状态 | 准备中：遗留 v2 `core/resource_graph` 代码、路由与运行时建表已彻底移除，待按 ADR-2 用朴素 PostgreSQL 建模实现 |
-| P4 AI 能力与权限 | 自然语言查询、自动发现、影响分析、漂移检测；业务级读写权限隔离（见 ADR-5） | 进行中：MCP 服务、[`ai/`](../../ai/README.zh-CN.md) 调查助手及 ADR-5 业务级读写隔离（`auth_user_businesses` + 可插拔 `auth.ScopeResolver`，REST 与 `/mcp` 统一执行、含跨业务隔离不变量测试与前端用户管理业务分配 UI）已完成；自动发现、影响分析、漂移检测待实施 |
+| P3 关系图 | 第一层可信关系图、事件流、期望状态与实际状态 | 已完成：遗留 v2 `core/resource_graph` 已移除；迁移 `20261224140000_p3_graph_events_drift` 以朴素 PostgreSQL 表/索引补齐 `relations` 唯一边去重、`resources.external_key` 强身份幂等发现（`POST /api/v1/discovery/report`）、环路安全且业务隔离的第一层影响分析（`GET /api/v1/dynamic-models/:uid/instances/:id/impact`）、期望/实际状态漂移对账（`observed-state` / `GET /api/v1/drift`）与统一游标事件流（`cmdb_events` / `GET /api/v1/events`） |
+| P4 AI 能力与权限 | 自然语言查询、自动发现、影响分析、漂移检测；业务级读写权限隔离（见 ADR-5） | 已完成核心闭环：MCP 8 个只读工具（含业务拓扑、主机与审计检索、`analyze_resource_impact` 影响分析与 `query_resource_drift` 漂移查询）与 [`ai/`](../../ai/README.zh-CN.md) 调查助手均复用可插拔 `auth.ScopeResolver`（ADR-5），OpenAPI 3.1 与前端 TS 契约由 Go 路由与 DTO 自动生成并受零漂移测试门禁保护 |
 
 ---
 

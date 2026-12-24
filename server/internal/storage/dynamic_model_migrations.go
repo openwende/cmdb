@@ -193,6 +193,8 @@ func runtimeSupportDDL(dialect string) []string {
 				properties TEXT,
 				created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 			)`,
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_relations_unique_edge
+				ON relations (source_id, target_id, association_uid)`,
 			`CREATE INDEX IF NOT EXISTS idx_relations_source_assoc
 				ON relations (source_id, association_uid)`,
 			`CREATE INDEX IF NOT EXISTS idx_relations_target_assoc
@@ -202,6 +204,7 @@ func runtimeSupportDDL(dialect string) []string {
 			`CREATE TABLE IF NOT EXISTS resources (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				model_uid TEXT NOT NULL,
+				external_key TEXT,
 				name TEXT NOT NULL,
 				configs TEXT NOT NULL,
 				created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -210,13 +213,38 @@ func runtimeSupportDDL(dialect string) []string {
 			)`,
 			`CREATE INDEX IF NOT EXISTS idx_resources_model_uid
 				ON resources (model_uid)`,
+			`CREATE UNIQUE INDEX IF NOT EXISTS idx_resources_model_external_key
+				ON resources (model_uid, external_key) WHERE external_key IS NOT NULL AND deleted_at IS NULL`,
 			`CREATE TABLE IF NOT EXISTS resource_states (
 				resource_id INTEGER PRIMARY KEY,
 				last_check_time DATETIME,
 				health_status INTEGER NOT NULL DEFAULT 0,
 				metrics TEXT,
+				observed_configs TEXT,
+				drift_status TEXT NOT NULL DEFAULT 'unknown',
+				drift_fields TEXT,
+				reported_by TEXT NOT NULL DEFAULT '',
 				updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 			)`,
+			`CREATE INDEX IF NOT EXISTS idx_resource_states_drift_status
+				ON resource_states (drift_status)`,
+			`CREATE TABLE IF NOT EXISTS cmdb_events (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				event_type TEXT NOT NULL,
+				model_uid TEXT NOT NULL DEFAULT '',
+				resource_id INTEGER NOT NULL DEFAULT 0,
+				business_id BIGINT,
+				actor TEXT NOT NULL DEFAULT 'system',
+				summary TEXT NOT NULL DEFAULT '',
+				payload TEXT NOT NULL DEFAULT '{}',
+				occurred_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+			)`,
+			`CREATE INDEX IF NOT EXISTS idx_cmdb_events_business_id
+				ON cmdb_events (business_id, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_cmdb_events_resource
+				ON cmdb_events (model_uid, resource_id, id DESC)`,
+			`CREATE INDEX IF NOT EXISTS idx_cmdb_events_type_id
+				ON cmdb_events (event_type, id DESC)`,
 			`CREATE TABLE IF NOT EXISTS resource_histories (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				resource_id INTEGER NOT NULL,
@@ -328,6 +356,8 @@ func runtimeSupportDDL(dialect string) []string {
 			properties JSONB,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_relations_unique_edge
+			ON relations (source_id, target_id, association_uid)`,
 		`CREATE INDEX IF NOT EXISTS idx_relations_source_assoc
 			ON relations (source_id, association_uid)`,
 		`CREATE INDEX IF NOT EXISTS idx_relations_target_assoc
@@ -337,6 +367,7 @@ func runtimeSupportDDL(dialect string) []string {
 		`CREATE TABLE IF NOT EXISTS resources (
 			id BIGSERIAL PRIMARY KEY,
 			model_uid VARCHAR(50) NOT NULL,
+			external_key VARCHAR(255),
 			name VARCHAR(200) NOT NULL,
 			configs JSONB NOT NULL,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -345,13 +376,38 @@ func runtimeSupportDDL(dialect string) []string {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_resources_model_uid
 			ON resources (model_uid)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_resources_model_external_key
+			ON resources (model_uid, external_key) WHERE external_key IS NOT NULL AND deleted_at IS NULL`,
 		`CREATE TABLE IF NOT EXISTS resource_states (
 			resource_id BIGINT PRIMARY KEY,
 			last_check_time TIMESTAMPTZ,
 			health_status INTEGER NOT NULL DEFAULT 0,
 			metrics JSONB,
+			observed_configs JSONB,
+			drift_status VARCHAR(20) NOT NULL DEFAULT 'unknown',
+			drift_fields JSONB,
+			reported_by VARCHAR(100) NOT NULL DEFAULT '',
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE INDEX IF NOT EXISTS idx_resource_states_drift_status
+			ON resource_states (drift_status)`,
+		`CREATE TABLE IF NOT EXISTS cmdb_events (
+			id BIGSERIAL PRIMARY KEY,
+			event_type VARCHAR(64) NOT NULL,
+			model_uid VARCHAR(50) NOT NULL DEFAULT '',
+			resource_id BIGINT NOT NULL DEFAULT 0,
+			business_id BIGINT,
+			actor VARCHAR(100) NOT NULL DEFAULT 'system',
+			summary VARCHAR(500) NOT NULL DEFAULT '',
+			payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+			occurred_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_cmdb_events_business_id
+			ON cmdb_events (business_id, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_cmdb_events_resource
+			ON cmdb_events (model_uid, resource_id, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_cmdb_events_type_id
+			ON cmdb_events (event_type, id DESC)`,
 		`CREATE TABLE IF NOT EXISTS resource_histories (
 			id BIGSERIAL PRIMARY KEY,
 			resource_id BIGINT NOT NULL,

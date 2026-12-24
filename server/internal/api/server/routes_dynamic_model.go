@@ -67,13 +67,20 @@ func registerDynamicModelRoutes(router *gin.Engine, handler *handlers.DynamicMod
 				instancesAPI.GET("/:id", handler.GetInstance)
 				instancesAPI.DELETE("/:id", handler.DeleteInstance)
 
-				// 实例关联关系
+				// 实例关联关系、影响分析与实际状态上报（P3）
 				instancesAPI.GET("/:id/relation-capabilities", handler.GetInstanceRelationCapabilities)
 				instancesAPI.GET("/:id/relations", handler.ListRelations)
 				instancesAPI.GET("/:id/topology", handler.GetTopology)
+				instancesAPI.GET("/:id/impact", handler.AnalyzeImpact)
+				instancesAPI.POST("/:id/observed-state", handler.ReportObservedState)
 				instancesAPI.GET("/:id/history", handler.GetResourceHistory)
 			}
 		}
+
+		// ========== P3：自动发现、漂移对账与统一事件流 ==========
+		v1.POST("/discovery/report", handler.ReportDiscovery)
+		v1.GET("/drift", handler.ListDrift)
+		v1.GET("/events", handler.ListEvents)
 
 		// ========== 关联类型管理 ==========
 		associationTypesAPI := v1.Group("/association-types")

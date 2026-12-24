@@ -88,13 +88,14 @@ type FieldValidators struct {
 // Resource 资源主表 - 存储低频配置数据（Cold Data）
 // 采用 EAV 模式升级版：用 JSONB 存储动态字段，用生成列加速高频查询
 type Resource struct {
-	ID        uint64         `gorm:"primaryKey" json:"id"`
-	ModelUID  string         `gorm:"index:idx_model;size:50;not null;comment:关联模型 UID" json:"model_uid"`
-	Name      string         `gorm:"index;size:200;not null;comment:资源名称" json:"name"`
-	Configs   datatypes.JSON `gorm:"type:jsonb;not null;comment:配置数据（JSONB），存储所有 category=config 的字段" json:"configs"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
-	DeletedAt gorm.DeletedAt `gorm:"index;comment:软删除时间" json:"deleted_at,omitempty"`
+	ID          uint64         `gorm:"primaryKey" json:"id"`
+	ModelUID    string         `gorm:"index:idx_model;size:50;not null;comment:关联模型 UID" json:"model_uid"`
+	ExternalKey *string        `gorm:"size:255;comment:强身份外部唯一键（自动发现幂等写入）" json:"external_key,omitempty"`
+	Name        string         `gorm:"index;size:200;not null;comment:资源名称" json:"name"`
+	Configs     datatypes.JSON `gorm:"type:jsonb;not null;comment:配置数据（JSONB），存储所有 category=config 的字段" json:"configs"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+	DeletedAt   gorm.DeletedAt `gorm:"index;comment:软删除时间" json:"deleted_at,omitempty"`
 
 	// 生成列（Generated Columns）- 从 JSONB 中提取高频查询字段
 	// 注意：这些字段由数据库自动维护，应用层不应直接赋值
@@ -113,11 +114,15 @@ func (Resource) TableName() string {
 // ResourceState 资源状态侧车表 - 存储高频状态数据（Hot Data）
 // 1:1 关联 resources 表，采用相同主键策略（避免 JOIN 开销）
 type ResourceState struct {
-	ResourceID    uint64         `gorm:"primaryKey;comment:关联 resources.id，1:1 关系" json:"resource_id"`
-	LastCheckTime time.Time      `gorm:"comment:最后检查时间" json:"last_check_time"`
-	HealthStatus  int            `gorm:"default:0;comment:健康状态：0=OK, 1=Warn, 2=Error" json:"health_status"`
-	Metrics       datatypes.JSON `gorm:"type:jsonb;comment:监控指标（JSONB），存储所有 category=state 的字段" json:"metrics"`
-	UpdatedAt     time.Time      `json:"updated_at"`
+	ResourceID      uint64         `gorm:"primaryKey;comment:关联 resources.id，1:1 关系" json:"resource_id"`
+	LastCheckTime   time.Time      `gorm:"comment:最后检查时间" json:"last_check_time"`
+	HealthStatus    int            `gorm:"default:0;comment:健康状态：0=OK, 1=Warn, 2=Error" json:"health_status"`
+	Metrics         datatypes.JSON `gorm:"type:jsonb;comment:监控指标（JSONB），存储所有 category=state 的字段" json:"metrics"`
+	ObservedConfigs datatypes.JSON `gorm:"type:jsonb;comment:采集器上报的实际配置快照（与 resources.configs 期望状态对账）" json:"observed_configs,omitempty"`
+	DriftStatus     string         `gorm:"size:20;not null;default:unknown;comment:漂移状态：unknown, in_sync, drifted" json:"drift_status"`
+	DriftFields     datatypes.JSON `gorm:"type:jsonb;comment:期望状态与实际状态的字段级差异列表" json:"drift_fields,omitempty"`
+	ReportedBy      string         `gorm:"size:100;not null;default:'';comment:最近一次上报实际状态的采集器或操作人" json:"reported_by,omitempty"`
+	UpdatedAt       time.Time      `json:"updated_at"`
 }
 
 // TableName 自定义表名

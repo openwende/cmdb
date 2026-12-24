@@ -41,7 +41,7 @@ func TestTools_AllReadOnly(t *testing.T) {
 		assert.NotNil(t, tool.InputSchema, tool.Name)
 	}
 	assert.ElementsMatch(t, []string{"search_businesses", "get_business_topology", "search_hosts", "get_host",
-		"query_host_changes", "list_pool_directories"}, names)
+		"query_host_changes", "list_pool_directories", "analyze_resource_impact", "query_resource_drift"}, names)
 }
 
 func TestTools_CallRoundTrip(t *testing.T) {

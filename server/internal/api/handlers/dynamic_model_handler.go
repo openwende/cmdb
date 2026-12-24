@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/openwende/cmdb/server/internal/api/response"
 	"github.com/openwende/cmdb/server/internal/core/dynamic_model"
 	"github.com/openwende/cmdb/server/internal/types"
 	"github.com/openwende/cmdb/server/pkg/apperrors"
@@ -1216,6 +1217,201 @@ func (h *DynamicModelHandler) GetResourceHistory(c *gin.Context) {
 			},
 		},
 	})
+}
+
+// ========== P3：第一层影响分析、期望/实际漂移对账与事件流 API ==========
+
+// AnalyzeImpact 影响分析（环路安全 + 业务范围隔离）
+// GET /api/v1/dynamic-models/:uid/instances/:id/impact
+func (h *DynamicModelHandler) AnalyzeImpact(c *gin.Context) {
+	modelUID := c.Param("uid")
+	resourceID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "无效的资源 ID")
+		return
+	}
+
+	direction := c.DefaultQuery("direction", "downstream")
+	maxDepth, _ := strconv.Atoi(c.DefaultQuery("max_depth", "5"))
+	var assocUIDs []string
+	if raw := c.Query("association_uids"); raw != "" {
+		assocUIDs = splitAndTrim(raw, ",")
+	}
+
+	result, err := h.service.AnalyzeImpact(c.Request.Context(), modelUID, resourceID, direction, maxDepth, assocUIDs)
+	if err != nil {
+		switch {
+		case apperrors.Is(err, apperrors.ErrForbidden):
+			response.Error(c, http.StatusForbidden, err.Error())
+		case isDynamicResourceNotFound(err):
+			response.Error(c, http.StatusNotFound, err.Error())
+		case strings.Contains(err.Error(), "invalid direction"):
+			response.Error(c, http.StatusBadRequest, err.Error())
+		default:
+			response.Error(c, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+
+	response.OK(c, result)
+}
+
+// ReportObservedState 上报资源实际状态并与期望配置对账
+// POST /api/v1/dynamic-models/:uid/instances/:id/observed-state
+func (h *DynamicModelHandler) ReportObservedState(c *gin.Context) {
+	modelUID := c.Param("uid")
+	resourceID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		response.Error(c, http.StatusBadRequest, "无效的资源 ID")
+		return
+	}
+
+	var req types.ReportObservedStateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	result, err := h.service.ReportObservedState(c.Request.Context(), modelUID, resourceID, &req)
+	if err != nil {
+		switch {
+		case apperrors.Is(err, apperrors.ErrForbidden):
+			response.Error(c, http.StatusForbidden, err.Error())
+		case isDynamicResourceNotFound(err):
+			response.Error(c, http.StatusNotFound, err.Error())
+		default:
+			response.Error(c, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+
+	response.OK(c, result)
+}
+
+// ReportDiscovery 强身份幂等自动发现上报
+// POST /api/v1/discovery/report
+func (h *DynamicModelHandler) ReportDiscovery(c *gin.Context) {
+	var req types.DiscoveryReportRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	auditCtx := &dynamic_model.AuditContext{
+		UserID:    requestOperator(c),
+		ClientIP:  c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+	}
+
+	result, err := h.service.ReportDiscovery(c.Request.Context(), &req, auditCtx)
+	if err != nil {
+		switch err.(type) {
+		case *dynamic_model.ValidationError:
+			response.Error(c, http.StatusBadRequest, err.Error())
+		case *dynamic_model.ModelNotFoundError:
+			response.Error(c, http.StatusNotFound, err.Error())
+		default:
+			switch {
+			case apperrors.Is(err, apperrors.ErrForbidden):
+				response.Error(c, http.StatusForbidden, err.Error())
+			case apperrors.Is(err, apperrors.ErrNotFound):
+				response.Error(c, http.StatusNotFound, err.Error())
+			default:
+				response.Error(c, http.StatusInternalServerError, err.Error())
+			}
+		}
+		return
+	}
+
+	response.OK(c, result)
+}
+
+// ListDrift 查询期望状态与实际状态对账/漂移列表
+// GET /api/v1/drift
+func (h *DynamicModelHandler) ListDrift(c *gin.Context) {
+	page, pageSize := parsePaginationParams(c, 20, 100)
+	params := &types.DriftQueryParams{
+		ModelUID: c.Query("model_uid"),
+		Status:   c.DefaultQuery("status", types.DriftStatusDrifted),
+		Page:     page,
+		PageSize: pageSize,
+	}
+	if rawBiz := strings.TrimSpace(c.Query("business_id")); rawBiz != "" {
+		bizID, err := strconv.ParseUint(rawBiz, 10, 64)
+		if err != nil || bizID == 0 {
+			response.Error(c, http.StatusBadRequest, "无效的 business_id")
+			return
+		}
+		if !requireReadBusiness(c, bizID) {
+			return
+		}
+		params.BusinessID = &bizID
+	}
+
+	items, total, err := h.service.ListDrift(c.Request.Context(), params)
+	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			response.Error(c, http.StatusForbidden, err.Error())
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	response.List(c, items, page, pageSize, total)
+}
+
+// ListEvents 游标分页查询统一 CMDB 领域事件流
+// GET /api/v1/events
+func (h *DynamicModelHandler) ListEvents(c *gin.Context) {
+	params := &types.EventQueryParams{
+		EventType: c.Query("event_type"),
+		ModelUID:  c.Query("model_uid"),
+	}
+	if rawSince := strings.TrimSpace(c.Query("since_id")); rawSince != "" {
+		v, err := strconv.ParseUint(rawSince, 10, 64)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, "无效的 since_id")
+			return
+		}
+		params.SinceID = v
+	}
+	if rawRes := strings.TrimSpace(c.Query("resource_id")); rawRes != "" {
+		v, err := strconv.ParseUint(rawRes, 10, 64)
+		if err != nil {
+			response.Error(c, http.StatusBadRequest, "无效的 resource_id")
+			return
+		}
+		params.ResourceID = v
+	}
+	if rawBiz := strings.TrimSpace(c.Query("business_id")); rawBiz != "" {
+		bizID, err := strconv.ParseUint(rawBiz, 10, 64)
+		if err != nil || bizID == 0 {
+			response.Error(c, http.StatusBadRequest, "无效的 business_id")
+			return
+		}
+		if !requireReadBusiness(c, bizID) {
+			return
+		}
+		params.BusinessID = &bizID
+	}
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		if v, err := strconv.Atoi(rawLimit); err == nil && v > 0 {
+			params.Limit = v
+		}
+	}
+
+	result, err := h.service.ListEvents(c.Request.Context(), params)
+	if err != nil {
+		if apperrors.Is(err, apperrors.ErrForbidden) {
+			response.Error(c, http.StatusForbidden, err.Error())
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	response.OK(c, result)
 }
 
 // ========== 辅助函数 ==========

@@ -83,7 +83,7 @@ type UniqueRuleService interface {
 	SyncUniqueIndexes(ctx context.Context) error
 }
 
-// Service 动态模型服务接口：组合上面按域拆分的 4 个小接口，保持向后兼容
+// Service 动态模型服务接口：组合上面按域拆分的 5 个小接口，保持向后兼容
 // （现有调用方依赖整个 Service 不受影响；新调用方可按需只依赖所需窄接口）。
 // 单个 service 实现满足全部小接口。
 type Service interface {
@@ -91,6 +91,7 @@ type Service interface {
 	InstanceService
 	RelationService
 	UniqueRuleService
+	GraphEventsDriftService
 }
 
 // service 动态模型服务实现
@@ -328,6 +329,13 @@ func (s *service) UpsertInstanceWithMainline(
 			Configs:  marshalJSON(configData),
 		}
 
+		actor := actorFromContext(ctx, "")
+		if auditCtx != nil && strings.TrimSpace(auditCtx.UserID) != "" {
+			actor = auditCtx.UserID
+		}
+
+		isUpdate := resourceID != nil
+		var finalBizID uint64 = effectiveBizID
 		if resourceID != nil {
 			var existingResource types.Resource
 			if err := tx.First(&existingResource, *resourceID).Error; err != nil {
@@ -347,10 +355,12 @@ func (s *service) UpsertInstanceWithMainline(
 				return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business resource")
 			}
 			if effectiveBizID == 0 && existingBizID != 0 {
+				finalBizID = existingBizID
 				configData["business_id"] = existingBizID
 				resource.Configs = marshalJSON(configData)
 			}
 			resource.ID = existingResource.ID
+			resource.ExternalKey = existingResource.ExternalKey
 			if auditCtx != nil {
 				if err := s.recordHistory(tx, existingResource.ID, modelUID, "update", resource.Name, existingResource.Configs, resource.Configs, auditCtx); err != nil {
 					return err
@@ -364,7 +374,15 @@ func (s *service) UpsertInstanceWithMainline(
 				return ParseDBError(err, modelUID)
 			}
 		} else {
-			if err := tx.Create(resource).Error; err != nil {
+			if rawKey, ok := data["external_key"].(string); ok && strings.TrimSpace(rawKey) != "" {
+				trimmedKey := strings.TrimSpace(rawKey)
+				resource.ExternalKey = &trimmedKey
+			}
+			createTx := tx
+			if !tx.Migrator().HasColumn(&types.Resource{}, "external_key") {
+				createTx = tx.Omit("external_key")
+			}
+			if err := createTx.Create(resource).Error; err != nil {
 				return ParseDBError(err, modelUID)
 			}
 			if auditCtx != nil {
@@ -379,8 +397,8 @@ func (s *service) UpsertInstanceWithMainline(
 		// 5.2 主线模型实例同步 mainline_instances（同一事务）
 		if model.IsMainline {
 			syncBizID := businessID
-			if syncBizID == nil && effectiveBizID != 0 {
-				v := effectiveBizID
+			if syncBizID == nil && finalBizID != 0 {
+				v := finalBizID
 				syncBizID = &v
 			}
 			if _, err := mainline.NewService(tx).SyncResourceInstance(ctx, model, resource, syncBizID, mainlineParentRefID); err != nil {
@@ -402,6 +420,31 @@ func (s *service) UpsertInstanceWithMainline(
 				DoUpdates: clause.AssignmentColumns([]string{"last_check_time", "metrics", "updated_at"}),
 			}).Create(state).Error; err != nil {
 				return err
+			}
+		}
+
+		// 5.4 P3：发出领域事件，并在期望配置更新后自动与已有观测状态重新对账
+		evtType := types.EventResourceCreated
+		evtSummary := fmt.Sprintf("创建资源 %s(%s)", resource.Name, modelUID)
+		if isUpdate {
+			evtType = types.EventResourceUpdated
+			evtSummary = fmt.Sprintf("更新资源 %s(%s)", resource.Name, modelUID)
+		}
+		if err := s.emitEvent(tx, evtType, modelUID, persistedResourceID, finalBizID, actor, evtSummary, map[string]interface{}{
+			"name": resource.Name,
+		}); err != nil {
+			return err
+		}
+		if isUpdate && tx.Migrator().HasColumn(&types.ResourceState{}, "observed_configs") {
+			var existingState types.ResourceState
+			if err := tx.Where("resource_id = ?", persistedResourceID).First(&existingState).Error; err == nil {
+				if observed := decodeJSONObject(existingState.ObservedConfigs); len(observed) > 0 {
+					if _, _, _, recErr := s.reconcileStateTx(
+						tx, resource, finalBizID, configData, observed, nil, nil, existingState.ReportedBy, actor,
+					); recErr != nil {
+						return recErr
+					}
+				}
 			}
 		}
 
@@ -728,14 +771,18 @@ func (s *service) DeleteInstance(ctx context.Context, resourceID uint64, auditCt
 		}
 		return err
 	}
+	bizID, err := s.resolveResourceBusinessID(ctx, s.db, &resource)
+	if err != nil {
+		return err
+	}
 	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
-		bizID, err := s.resolveResourceBusinessID(ctx, s.db, &resource)
-		if err != nil {
-			return err
-		}
 		if bizID != 0 && !scope.CanWriteBusiness(bizID) {
 			return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business resource")
 		}
+	}
+	actor := actorFromContext(ctx, "")
+	if auditCtx != nil && strings.TrimSpace(auditCtx.UserID) != "" {
+		actor = auditCtx.UserID
 	}
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
@@ -747,12 +794,23 @@ func (s *service) DeleteInstance(ctx context.Context, resourceID uint64, auditCt
 		}
 
 		// 软删除
-		return tx.Delete(&resource).Error
+		if err := tx.Delete(&resource).Error; err != nil {
+			return err
+		}
+
+		return s.emitEvent(tx, types.EventResourceDeleted, resource.ModelUID, resourceID, bizID, actor,
+			fmt.Sprintf("删除资源 %s(%s)", resource.Name, resource.ModelUID),
+			map[string]interface{}{"name": resource.Name},
+		)
 	})
 }
 
-// CreateRelation 创建关联关系
+// CreateRelation 创建关联关系（按 (source_id, target_id, association_uid) 幂等去重，同事务落库事件）
 func (s *service) CreateRelation(ctx context.Context, sourceID, targetID uint64, associationUID string) error {
+	if sourceID == targetID {
+		return fmt.Errorf("cannot create self-referencing relation on resource %d", sourceID)
+	}
+
 	// 1. 查询源和目标资源
 	var source, target types.Resource
 	if err := s.db.WithContext(ctx).First(&source, sourceID).Error; err != nil {
@@ -762,21 +820,37 @@ func (s *service) CreateRelation(ctx context.Context, sourceID, targetID uint64,
 		return NewResourceNotFoundError(targetID)
 	}
 
+	srcBizID, err := s.resolveResourceBusinessID(ctx, s.db, &source)
+	if err != nil {
+		return err
+	}
+	tgtBizID, err := s.resolveResourceBusinessID(ctx, s.db, &target)
+	if err != nil {
+		return err
+	}
 	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
-		for _, res := range []*types.Resource{&source, &target} {
-			bizID, err := s.resolveResourceBusinessID(ctx, s.db, res)
-			if err != nil {
-				return err
-			}
-			if bizID != 0 && !scope.CanWriteBusiness(bizID) {
-				return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business resource")
-			}
+		if srcBizID != 0 && !scope.CanWriteBusiness(srcBizID) {
+			return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business resource")
+		}
+		if tgtBizID != 0 && !scope.CanWriteBusiness(tgtBizID) {
+			return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business resource")
 		}
 	}
 
-	// 2. 检查是否允许这种关联
+	// 2. 幂等检查：相同 (source_id, target_id, association_uid) 已存在则直接成功返回，不重复写边与事件
+	var existingCount int64
+	if err := s.db.WithContext(ctx).Model(&types.Relation{}).
+		Where("source_id = ? AND target_id = ? AND association_uid = ?", sourceID, targetID, associationUID).
+		Count(&existingCount).Error; err != nil {
+		return err
+	}
+	if existingCount > 0 {
+		return nil
+	}
+
+	// 3. 检查是否允许这种关联
 	var modelAssoc types.DynamicModelAssociation
-	err := s.db.Where(`
+	err = s.db.WithContext(ctx).Where(`
 		source_model_uid = ? AND
 		target_model_uid = ? AND
 		association_uid = ?`,
@@ -790,21 +864,40 @@ func (s *service) CreateRelation(ctx context.Context, sourceID, targetID uint64,
 		return err
 	}
 
-	// 3. 检查映射关系约束
+	// 4. 检查映射关系约束
 	if err := s.checkCardinality(sourceID, targetID, associationUID, modelAssoc.Mapping); err != nil {
 		return err
 	}
 
-	// 4. 创建关联
-	relation := &types.Relation{
-		SourceID:       sourceID,
-		TargetID:       targetID,
-		AssociationUID: associationUID,
-		SourceModelUID: source.ModelUID,
-		TargetModelUID: target.ModelUID,
+	// 5. 同事务创建关联并发出事件
+	eventBizID := srcBizID
+	if eventBizID == 0 {
+		eventBizID = tgtBizID
 	}
-
-	return s.db.Create(relation).Error
+	actor := actorFromContext(ctx, "")
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		relation := &types.Relation{
+			SourceID:       sourceID,
+			TargetID:       targetID,
+			AssociationUID: associationUID,
+			SourceModelUID: source.ModelUID,
+			TargetModelUID: target.ModelUID,
+		}
+		if err := tx.Create(relation).Error; err != nil {
+			return err
+		}
+		return s.emitEvent(tx, types.EventRelationCreated, source.ModelUID, sourceID, eventBizID, actor,
+			fmt.Sprintf("建立关联 %s(%d) -[%s]-> %s(%d)", source.Name, sourceID, associationUID, target.Name, targetID),
+			map[string]interface{}{
+				"relation_id":      relation.ID,
+				"source_id":        sourceID,
+				"target_id":        targetID,
+				"source_model_uid": source.ModelUID,
+				"target_model_uid": target.ModelUID,
+				"association_uid":  associationUID,
+			},
+		)
+	})
 }
 
 // checkCardinality 检查关联基数约束

@@ -333,7 +333,51 @@ func TestPostgresCanonicalEndToEndAndInvariants(t *testing.T) {
 	require.Len(t, mcpBusinesses, 1)
 	require.EqualValues(t, bizID, mcpBusinesses[0].(map[string]any)["business_id"])
 
-	// 5. Retired endpoints remain 404 on real server
+	// 5. P3 Layer-1 idempotent discovery, drift reconciliation, impact analysis & event stream on PostgreSQL
+	disc1 := doJSONRequest(t, h, http.MethodPost, "/api/v1/discovery/report", adminToken, map[string]any{
+		"model_uid":        "pg_cache_node",
+		"external_key":     "pg-redis-ext-01",
+		"business_id":      bizID,
+		"observed_configs": map[string]any{"name": "redis-ext-01", "endpoint": "10.88.0.21:6379"},
+		"reported_by":      "pg-collector",
+		"auto_create":      true,
+	})
+	require.Equal(t, http.StatusOK, disc1.Code, disc1.Body.String())
+	var disc1Env struct {
+		Data types.DiscoveryReportResult `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(disc1.Body.Bytes(), &disc1Env))
+	require.True(t, disc1Env.Data.Created)
+	require.Equal(t, types.DriftStatusInSync, disc1Env.Data.DriftStatus)
+
+	// Re-reporting with mutated actual config detects drift on PostgreSQL JSONB
+	disc2 := doJSONRequest(t, h, http.MethodPost, "/api/v1/discovery/report", adminToken, map[string]any{
+		"model_uid":        "pg_cache_node",
+		"external_key":     "pg-redis-ext-01",
+		"business_id":      bizID,
+		"observed_configs": map[string]any{"name": "redis-ext-01", "endpoint": "10.88.0.99:6379"},
+		"reported_by":      "pg-collector",
+		"auto_create":      true,
+	})
+	require.Equal(t, http.StatusOK, disc2.Code, disc2.Body.String())
+	var disc2Env struct {
+		Data types.DiscoveryReportResult `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(disc2.Body.Bytes(), &disc2Env))
+	require.False(t, disc2Env.Data.Created)
+	require.Equal(t, disc1Env.Data.ResourceID, disc2Env.Data.ResourceID)
+	require.Equal(t, types.DriftStatusDrifted, disc2Env.Data.DriftStatus)
+	require.Len(t, disc2Env.Data.DriftFields, 1)
+
+	driftListRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/drift?status=drifted", viewerToken, nil)
+	require.Equal(t, http.StatusOK, driftListRec.Code, driftListRec.Body.String())
+	require.Contains(t, driftListRec.Body.String(), "pg-redis-ext-01")
+
+	eventsRec := doJSONRequest(t, h, http.MethodGet, "/api/v1/events?limit=20", viewerToken, nil)
+	require.Equal(t, http.StatusOK, eventsRec.Code, eventsRec.Body.String())
+	require.Contains(t, eventsRec.Body.String(), types.EventDriftDetected)
+
+	// 6. Retired endpoints remain 404 on real server
 	require.Equal(t, http.StatusNotFound, doJSONRequest(t, h, http.MethodGet, "/api/v2/types", viewerToken, nil).Code)
 	require.Equal(t, http.StatusNotFound, doJSONRequest(t, h, http.MethodGet, "/api/v1/models", viewerToken, nil).Code)
 }

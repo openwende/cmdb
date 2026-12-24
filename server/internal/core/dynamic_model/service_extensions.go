@@ -456,31 +456,51 @@ func (s *service) ListInstanceRelations(ctx context.Context, modelUID string, re
 	return items, nil
 }
 
-// DeleteRelation 删除关联关系
+// DeleteRelation 删除关联关系（同事务落库事件）
 func (s *service) DeleteRelation(ctx context.Context, relationID uint64) error {
-	if scope := auth.EffectiveScope(ctx); !scope.IsUnrestricted() {
-		var rel types.Relation
-		if err := s.db.WithContext(ctx).First(&rel, relationID).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
-				return nil
-			}
-			return err
+	var rel types.Relation
+	if err := s.db.WithContext(ctx).First(&rel, relationID).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil
 		}
-		var endpoints []types.Resource
-		if err := s.db.WithContext(ctx).Where("id IN ?", []uint64{rel.SourceID, rel.TargetID}).Find(&endpoints).Error; err != nil {
-			return err
+		return err
+	}
+
+	var endpoints []types.Resource
+	if err := s.db.WithContext(ctx).Where("id IN ?", []uint64{rel.SourceID, rel.TargetID}).Find(&endpoints).Error; err != nil {
+		return err
+	}
+	bizMap, err := s.resolveResourceBusinessIDs(ctx, endpoints)
+	if err != nil {
+		return err
+	}
+	var eventBizID uint64
+	scope := auth.EffectiveScope(ctx)
+	for _, ep := range endpoints {
+		bizID := bizMap[ep.ID]
+		if bizID != 0 && eventBizID == 0 {
+			eventBizID = bizID
 		}
-		bizMap, err := s.resolveResourceBusinessIDs(ctx, endpoints)
-		if err != nil {
-			return err
-		}
-		for _, ep := range endpoints {
-			if bizID := bizMap[ep.ID]; bizID != 0 && !scope.CanWriteBusiness(bizID) {
-				return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business relation")
-			}
+		if !scope.IsUnrestricted() && bizID != 0 && !scope.CanWriteBusiness(bizID) {
+			return apperrors.Wrap(apperrors.ErrForbidden, "FORBIDDEN", "no write access to business relation")
 		}
 	}
-	return s.db.WithContext(ctx).Delete(&types.Relation{}, relationID).Error
+
+	actor := actorFromContext(ctx, "")
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&types.Relation{}, relationID).Error; err != nil {
+			return err
+		}
+		return s.emitEvent(tx, types.EventRelationDeleted, rel.SourceModelUID, rel.SourceID, eventBizID, actor,
+			fmt.Sprintf("移除关联 %d -[%s]-> %d", rel.SourceID, rel.AssociationUID, rel.TargetID),
+			map[string]interface{}{
+				"relation_id":     relationID,
+				"source_id":       rel.SourceID,
+				"target_id":       rel.TargetID,
+				"association_uid": rel.AssociationUID,
+			},
+		)
+	})
 }
 
 // GetTopologyGraph 获取实例拓扑图视图

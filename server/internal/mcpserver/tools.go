@@ -201,4 +201,6 @@ func registerTools(s *mcp.Server, q *Query) {
 		dirs, err := q.ListPoolDirectories(ctx)
 		return nil, poolDirectoriesOut{Directories: dirs}, err
 	})
+
+	registerP3Tools(s, q)
 }

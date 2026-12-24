@@ -1885,6 +1885,78 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/discovery/report:
+    post:
+      operationId: postDiscoveryReport
+      tags:
+        - Drift
+      summary: Idempotent discovery report keyed by (model_uid, external_key)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiscoveryReportRequest'
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeEnvelope_DiscoveryReportResult'
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (insufficient role or business scope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/drift:
+    get:
+      operationId: getDrift
+      tags:
+        - Drift
+      summary: List desired-vs-actual resource configuration drift within authorized scope
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListEnvelope_ResourceDriftItem'
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (insufficient role or business scope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/dynamic-models:
     get:
       operationId: getDynamicModels
@@ -2840,6 +2912,100 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/dynamic-models/{uid}/instances/{id}/impact:
+    get:
+      operationId: getDynamicModelsByUidInstancesByIdImpact
+      tags:
+        - GraphImpact
+      summary: Cycle-safe business-scoped Layer-1 impact analysis
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeEnvelope_ImpactAnalysisResult'
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (insufficient role or business scope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/dynamic-models/{uid}/instances/{id}/observed-state:
+    post:
+      operationId: postDynamicModelsByUidInstancesByIdObservedState
+      tags:
+        - Drift
+      summary: Report collector-observed actual state and reconcile against desired configs
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportObservedStateRequest'
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeEnvelope_DiscoveryReportResult'
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (insufficient role or business scope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/dynamic-models/{uid}/instances/{id}/relation-capabilities:
     get:
       operationId: getDynamicModelsByUidInstancesByIdRelationCapabilities
@@ -3449,6 +3615,39 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CodeEnvelope_MessagePayload'
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Forbidden (insufficient role or business scope)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/events:
+    get:
+      operationId: getEvents
+      tags:
+        - EventStream
+      summary: Query append-only CMDB domain event stream with cursor pagination
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeEnvelope_EventStreamResponse'
         "400":
           description: Bad Request
           content:
@@ -7888,6 +8087,38 @@ components:
         - name
         - tenant_id
         - updated_at
+    CMDBEventView:
+      type: object
+      properties:
+        actor:
+          type: string
+        business_id:
+          type: integer
+          nullable: true
+        event_type:
+          type: string
+        id:
+          type: integer
+        model_uid:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+        payload:
+          type: object
+          additionalProperties: true
+        resource_id:
+          type: integer
+        summary:
+          type: string
+      required:
+        - actor
+        - event_type
+        - id
+        - model_uid
+        - occurred_at
+        - resource_id
+        - summary
     CloudArea:
       type: object
       properties:
@@ -8094,6 +8325,16 @@ components:
       required:
         - code
         - data
+    CodeEnvelope_DiscoveryReportResult:
+      type: object
+      properties:
+        code:
+          type: integer
+        data:
+          $ref: '#/components/schemas/DiscoveryReportResult'
+      required:
+        - code
+        - data
     CodeEnvelope_DynamicAttribute:
       type: object
       properties:
@@ -8192,6 +8433,16 @@ components:
       required:
         - code
         - data
+    CodeEnvelope_EventStreamResponse:
+      type: object
+      properties:
+        code:
+          type: integer
+        data:
+          $ref: '#/components/schemas/EventStreamResponse'
+      required:
+        - code
+        - data
     CodeEnvelope_HostDetail:
       type: object
       properties:
@@ -8209,6 +8460,16 @@ components:
           type: integer
         data:
           $ref: '#/components/schemas/HostStatistics'
+      required:
+        - code
+        - data
+    CodeEnvelope_ImpactAnalysisResult:
+      type: object
+      properties:
+        code:
+          type: integer
+        data:
+          $ref: '#/components/schemas/ImpactAnalysisResult'
       required:
         - code
         - data
@@ -9175,6 +9436,78 @@ components:
         - is_auxiliary
         - is_default
         - name
+    DiscoveryReportRequest:
+      type: object
+      properties:
+        auto_create:
+          type: boolean
+        business_id:
+          type: integer
+          nullable: true
+        external_key:
+          type: string
+        health_status:
+          type: integer
+          nullable: true
+        metrics:
+          type: object
+          additionalProperties: true
+        model_uid:
+          type: string
+        name:
+          type: string
+        observed_configs:
+          type: object
+          additionalProperties: true
+        reported_by:
+          type: string
+      required:
+        - auto_create
+        - external_key
+        - model_uid
+        - observed_configs
+    DiscoveryReportResult:
+      type: object
+      properties:
+        created:
+          type: boolean
+        drift_fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/DriftFieldDiff'
+        drift_status:
+          type: string
+        external_key:
+          type: string
+        last_check_time:
+          type: string
+          format: date-time
+        model_uid:
+          type: string
+        resource_id:
+          type: integer
+      required:
+        - created
+        - drift_fields
+        - drift_status
+        - last_check_time
+        - model_uid
+        - resource_id
+    DriftFieldDiff:
+      type: object
+      properties:
+        actual:
+          type: object
+          additionalProperties: true
+        desired:
+          type: object
+          additionalProperties: true
+        field:
+          type: string
+      required:
+        - actual
+        - desired
+        - field
     DynamicAttribute:
       type: object
       properties:
@@ -9503,6 +9836,21 @@ components:
           type: string
       required:
         - error
+    EventStreamResponse:
+      type: object
+      properties:
+        has_more:
+          type: boolean
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CMDBEventView'
+        next_cursor:
+          type: integer
+      required:
+        - has_more
+        - items
+        - next_cursor
     FieldValidators:
       type: object
       properties:
@@ -9810,6 +10158,89 @@ components:
         - by_business
         - by_cloud_area
         - by_os_type
+    ImpactAnalysisNode:
+      type: object
+      properties:
+        association_chain:
+          type: array
+          items:
+            type: string
+        business_id:
+          type: integer
+          nullable: true
+        depth:
+          type: integer
+        drift_status:
+          type: string
+        external_key:
+          type: string
+        health_status:
+          type: integer
+        is_root:
+          type: boolean
+        model_uid:
+          type: string
+        name:
+          type: string
+        path:
+          type: array
+          items:
+            type: integer
+        resource_id:
+          type: integer
+      required:
+        - association_chain
+        - depth
+        - drift_status
+        - health_status
+        - is_root
+        - model_uid
+        - name
+        - path
+        - resource_id
+    ImpactAnalysisResult:
+      type: object
+      properties:
+        direction:
+          type: string
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopologyGraphEdge'
+        impacted_nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImpactAnalysisNode'
+        max_depth:
+          type: integer
+        root:
+          $ref: '#/components/schemas/ImpactAnalysisNode'
+        summary:
+          $ref: '#/components/schemas/ImpactAnalysisSummary'
+      required:
+        - direction
+        - edges
+        - impacted_nodes
+        - max_depth
+        - root
+        - summary
+    ImpactAnalysisSummary:
+      type: object
+      properties:
+        by_model:
+          type: object
+          additionalProperties: true
+        drifted_count:
+          type: integer
+        max_depth_reached:
+          type: integer
+        total_impacted:
+          type: integer
+      required:
+        - by_model
+        - drifted_count
+        - max_depth_reached
+        - total_impacted
     ImportError:
       type: object
       properties:
@@ -9963,6 +10394,16 @@ components:
       required:
         - code
         - data
+    ListEnvelope_ResourceDriftItem:
+      type: object
+      properties:
+        code:
+          type: integer
+        data:
+          $ref: '#/components/schemas/ListPage_ResourceDriftItem'
+      required:
+        - code
+        - data
     ListEnvelope_ResourceHistoryView:
       type: object
       properties:
@@ -10064,6 +10505,18 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Resource'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+      required:
+        - items
+        - pagination
+    ListPage_ResourceDriftItem:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResourceDriftItem'
         pagination:
           $ref: '#/components/schemas/Pagination'
       required:
@@ -10631,6 +11084,22 @@ components:
         - directory_id
         - host_ids
         - remark
+    ReportObservedStateRequest:
+      type: object
+      properties:
+        health_status:
+          type: integer
+          nullable: true
+        metrics:
+          type: object
+          additionalProperties: true
+        observed_configs:
+          type: object
+          additionalProperties: true
+        reported_by:
+          type: string
+      required:
+        - observed_configs
     ResetPasswordResponse:
       type: object
       properties:
@@ -10653,6 +11122,9 @@ components:
         deleted_at:
           type: string
           format: date-time
+          nullable: true
+        external_key:
+          type: string
           nullable: true
         id:
           type: integer
@@ -10764,6 +11236,47 @@ components:
         - level
         - name
         - path
+    ResourceDriftItem:
+      type: object
+      properties:
+        business_id:
+          type: integer
+          nullable: true
+        desired_configs:
+          type: object
+          additionalProperties: true
+        drift_fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/DriftFieldDiff'
+        drift_status:
+          type: string
+        external_key:
+          type: string
+        health_status:
+          type: integer
+        last_check_time:
+          type: string
+          format: date-time
+          nullable: true
+        model_uid:
+          type: string
+        name:
+          type: string
+        observed_configs:
+          type: object
+          additionalProperties: true
+        reported_by:
+          type: string
+        resource_id:
+          type: integer
+      required:
+        - drift_fields
+        - drift_status
+        - health_status
+        - model_uid
+        - name
+        - resource_id
     ResourceHistoryView:
       type: object
       properties:
@@ -10883,6 +11396,12 @@ components:
     ResourceState:
       type: object
       properties:
+        drift_fields:
+          type: object
+          nullable: true
+          additionalProperties: true
+        drift_status:
+          type: string
         health_status:
           type: integer
         last_check_time:
@@ -10892,12 +11411,19 @@ components:
           type: object
           nullable: true
           additionalProperties: true
+        observed_configs:
+          type: object
+          nullable: true
+          additionalProperties: true
+        reported_by:
+          type: string
         resource_id:
           type: integer
         updated_at:
           type: string
           format: date-time
       required:
+        - drift_status
         - health_status
         - last_check_time
         - metrics

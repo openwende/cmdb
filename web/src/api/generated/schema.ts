@@ -378,6 +378,18 @@ export interface BusinessSet {
   updated_by?: string | null;
 }
 
+export interface CMDBEventView {
+  actor: string;
+  business_id?: number | null;
+  event_type: string;
+  id: number;
+  model_uid: string;
+  occurred_at: string;
+  payload?: Record<string, unknown>;
+  resource_id: number;
+  summary: string;
+}
+
 export interface CloudArea {
   cidr_block?: string | null;
   cloud_metadata?: Record<string, unknown>;
@@ -470,6 +482,11 @@ export interface CodeEnvelope_BusinessList {
   data: Business[];
 }
 
+export interface CodeEnvelope_DiscoveryReportResult {
+  code: number;
+  data: DiscoveryReportResult;
+}
+
 export interface CodeEnvelope_DynamicAttribute {
   code: number;
   data: DynamicAttribute;
@@ -515,6 +532,11 @@ export interface CodeEnvelope_DynamicModelList {
   data: DynamicModel[];
 }
 
+export interface CodeEnvelope_EventStreamResponse {
+  code: number;
+  data: EventStreamResponse;
+}
+
 export interface CodeEnvelope_HostDetail {
   code: number;
   data: HostDetail;
@@ -523,6 +545,11 @@ export interface CodeEnvelope_HostDetail {
 export interface CodeEnvelope_HostStatistics {
   code: number;
   data: HostStatistics;
+}
+
+export interface CodeEnvelope_ImpactAnalysisResult {
+  code: number;
+  data: ImpactAnalysisResult;
 }
 
 export interface CodeEnvelope_InstanceStatistics {
@@ -925,6 +952,34 @@ export interface CreateUniqueRuleRequest {
   name: string;
 }
 
+export interface DiscoveryReportRequest {
+  auto_create: boolean;
+  business_id?: number | null;
+  external_key: string;
+  health_status?: number | null;
+  metrics?: Record<string, unknown>;
+  model_uid: string;
+  name?: string;
+  observed_configs: Record<string, unknown>;
+  reported_by?: string;
+}
+
+export interface DiscoveryReportResult {
+  created: boolean;
+  drift_fields: DriftFieldDiff[];
+  drift_status: string;
+  external_key?: string;
+  last_check_time: string;
+  model_uid: string;
+  resource_id: number;
+}
+
+export interface DriftFieldDiff {
+  actual: Record<string, unknown>;
+  desired: Record<string, unknown>;
+  field: string;
+}
+
 export interface DynamicAttribute {
   category: string;
   created_at: string;
@@ -1048,6 +1103,12 @@ export interface ErrorResponse {
   error: string;
 }
 
+export interface EventStreamResponse {
+  has_more: boolean;
+  items: CMDBEventView[];
+  next_cursor: number;
+}
+
 export interface FieldValidators {
   enum_values?: string[];
   error_message?: string;
@@ -1156,6 +1217,36 @@ export interface HostStatistics {
   by_os_type: HostStatBucket[];
 }
 
+export interface ImpactAnalysisNode {
+  association_chain: string[];
+  business_id?: number | null;
+  depth: number;
+  drift_status: string;
+  external_key?: string;
+  health_status: number;
+  is_root: boolean;
+  model_uid: string;
+  name: string;
+  path: number[];
+  resource_id: number;
+}
+
+export interface ImpactAnalysisResult {
+  direction: string;
+  edges: TopologyGraphEdge[];
+  impacted_nodes: ImpactAnalysisNode[];
+  max_depth: number;
+  root: ImpactAnalysisNode;
+  summary: ImpactAnalysisSummary;
+}
+
+export interface ImpactAnalysisSummary {
+  by_model: Record<string, unknown>;
+  drifted_count: number;
+  max_depth_reached: number;
+  total_impacted: number;
+}
+
 export interface ImportError {
   error: string;
   host_name: string;
@@ -1225,6 +1316,11 @@ export interface ListEnvelope_Resource {
   data: ListPage_Resource;
 }
 
+export interface ListEnvelope_ResourceDriftItem {
+  code: number;
+  data: ListPage_ResourceDriftItem;
+}
+
 export interface ListEnvelope_ResourceHistoryView {
   code: number;
   data: ListPage_ResourceHistoryView;
@@ -1267,6 +1363,11 @@ export interface ListPage_Process {
 
 export interface ListPage_Resource {
   items: Resource[];
+  pagination: Pagination;
+}
+
+export interface ListPage_ResourceDriftItem {
+  items: ResourceDriftItem[];
   pagination: Pagination;
 }
 
@@ -1481,6 +1582,13 @@ export interface ReclaimHostsRequest {
   remark: string;
 }
 
+export interface ReportObservedStateRequest {
+  health_status?: number | null;
+  metrics?: Record<string, unknown>;
+  observed_configs: Record<string, unknown>;
+  reported_by?: string;
+}
+
 export interface ResetPasswordResponse {
   success: boolean;
 }
@@ -1490,6 +1598,7 @@ export interface Resource {
   configs: Record<string, unknown> | null;
   created_at: string;
   deleted_at?: string | null;
+  external_key?: string | null;
   id: number;
   inner_ip?: string;
   model_uid: string;
@@ -1528,6 +1637,21 @@ export interface ResourceDirectoryTree {
   level: number;
   name: string;
   path: string;
+}
+
+export interface ResourceDriftItem {
+  business_id?: number | null;
+  desired_configs?: Record<string, unknown>;
+  drift_fields: DriftFieldDiff[];
+  drift_status: string;
+  external_key?: string;
+  health_status: number;
+  last_check_time?: string | null;
+  model_uid: string;
+  name: string;
+  observed_configs?: Record<string, unknown>;
+  reported_by?: string;
+  resource_id: number;
 }
 
 export interface ResourceHistoryView {
@@ -1577,9 +1701,13 @@ export interface ResourcePoolStatistics {
 }
 
 export interface ResourceState {
+  drift_fields?: Record<string, unknown> | null;
+  drift_status: string;
   health_status: number;
   last_check_time: string;
   metrics: Record<string, unknown> | null;
+  observed_configs?: Record<string, unknown> | null;
+  reported_by?: string;
   resource_id: number;
   updated_at: string;
 }
@@ -1973,6 +2101,7 @@ export interface OpenAPIComponents {
     BusinessFormSchemaField: BusinessFormSchemaField;
     BusinessFormSchemaGroup: BusinessFormSchemaGroup;
     BusinessSet: BusinessSet;
+    CMDBEventView: CMDBEventView;
     CloudArea: CloudArea;
     CodeEnvelope_AggregateInstanceView: CodeEnvelope_AggregateInstanceView;
     CodeEnvelope_AggregateRelationCapabilities: CodeEnvelope_AggregateRelationCapabilities;
@@ -1989,6 +2118,7 @@ export interface OpenAPIComponents {
     CodeEnvelope_BusinessCustomFieldGroupDetailList: CodeEnvelope_BusinessCustomFieldGroupDetailList;
     CodeEnvelope_BusinessFormSchemaGroupList: CodeEnvelope_BusinessFormSchemaGroupList;
     CodeEnvelope_BusinessList: CodeEnvelope_BusinessList;
+    CodeEnvelope_DiscoveryReportResult: CodeEnvelope_DiscoveryReportResult;
     CodeEnvelope_DynamicAttribute: CodeEnvelope_DynamicAttribute;
     CodeEnvelope_DynamicAttributeList: CodeEnvelope_DynamicAttributeList;
     CodeEnvelope_DynamicGroupDetail: CodeEnvelope_DynamicGroupDetail;
@@ -1998,8 +2128,10 @@ export interface OpenAPIComponents {
     CodeEnvelope_DynamicModelAssociation: CodeEnvelope_DynamicModelAssociation;
     CodeEnvelope_DynamicModelInstanceView: CodeEnvelope_DynamicModelInstanceView;
     CodeEnvelope_DynamicModelList: CodeEnvelope_DynamicModelList;
+    CodeEnvelope_EventStreamResponse: CodeEnvelope_EventStreamResponse;
     CodeEnvelope_HostDetail: CodeEnvelope_HostDetail;
     CodeEnvelope_HostStatistics: CodeEnvelope_HostStatistics;
+    CodeEnvelope_ImpactAnalysisResult: CodeEnvelope_ImpactAnalysisResult;
     CodeEnvelope_InstanceStatistics: CodeEnvelope_InstanceStatistics;
     CodeEnvelope_InstanceTopologyGraph: CodeEnvelope_InstanceTopologyGraph;
     CodeEnvelope_IntMap: CodeEnvelope_IntMap;
@@ -2057,6 +2189,9 @@ export interface OpenAPIComponents {
     CreateSetRequest: CreateSetRequest;
     CreateSetTemplateRequest: CreateSetTemplateRequest;
     CreateUniqueRuleRequest: CreateUniqueRuleRequest;
+    DiscoveryReportRequest: DiscoveryReportRequest;
+    DiscoveryReportResult: DiscoveryReportResult;
+    DriftFieldDiff: DriftFieldDiff;
     DynamicAttribute: DynamicAttribute;
     DynamicGroupCondition: DynamicGroupCondition;
     DynamicGroupConditionGroup: DynamicGroupConditionGroup;
@@ -2069,6 +2204,7 @@ export interface OpenAPIComponents {
     DynamicModelAssociation: DynamicModelAssociation;
     DynamicModelInstanceView: DynamicModelInstanceView;
     ErrorResponse: ErrorResponse;
+    EventStreamResponse: EventStreamResponse;
     FieldValidators: FieldValidators;
     HealthResponse: HealthResponse;
     Host: Host;
@@ -2076,6 +2212,9 @@ export interface OpenAPIComponents {
     HostPlacement: HostPlacement;
     HostStatBucket: HostStatBucket;
     HostStatistics: HostStatistics;
+    ImpactAnalysisNode: ImpactAnalysisNode;
+    ImpactAnalysisResult: ImpactAnalysisResult;
+    ImpactAnalysisSummary: ImpactAnalysisSummary;
     ImportError: ImportError;
     ImportHostsToPoolRequest: ImportHostsToPoolRequest;
     InstanceStateView: InstanceStateView;
@@ -2089,6 +2228,7 @@ export interface OpenAPIComponents {
     ListEnvelope_Host: ListEnvelope_Host;
     ListEnvelope_Process: ListEnvelope_Process;
     ListEnvelope_Resource: ListEnvelope_Resource;
+    ListEnvelope_ResourceDriftItem: ListEnvelope_ResourceDriftItem;
     ListEnvelope_ResourceHistoryView: ListEnvelope_ResourceHistoryView;
     ListPage_AggregateInstanceView: ListPage_AggregateInstanceView;
     ListPage_AggregateResourcePoolHost: ListPage_AggregateResourcePoolHost;
@@ -2098,6 +2238,7 @@ export interface OpenAPIComponents {
     ListPage_Host: ListPage_Host;
     ListPage_Process: ListPage_Process;
     ListPage_Resource: ListPage_Resource;
+    ListPage_ResourceDriftItem: ListPage_ResourceDriftItem;
     ListPage_ResourceHistoryView: ListPage_ResourceHistoryView;
     MainlineInstance: MainlineInstance;
     MainlineModelResponse: MainlineModelResponse;
@@ -2117,10 +2258,12 @@ export interface OpenAPIComponents {
     ProcessTemplate: ProcessTemplate;
     ProcessWithStatus: ProcessWithStatus;
     ReclaimHostsRequest: ReclaimHostsRequest;
+    ReportObservedStateRequest: ReportObservedStateRequest;
     ResetPasswordResponse: ResetPasswordResponse;
     Resource: Resource;
     ResourceDirectory: ResourceDirectory;
     ResourceDirectoryTree: ResourceDirectoryTree;
+    ResourceDriftItem: ResourceDriftItem;
     ResourceHistoryView: ResourceHistoryView;
     ResourcePoolHostLifecycle: ResourcePoolHostLifecycle;
     ResourcePoolLifecycleItem: ResourcePoolLifecycleItem;
@@ -2423,6 +2566,17 @@ export interface ApiEndpoints {
     request: UpdateCloudAreaRequest;
     response: CloudArea;
   };
+  'POST /api/v1/discovery/report': {
+    method: 'POST';
+    path: '/api/v1/discovery/report';
+    request: DiscoveryReportRequest;
+    response: CodeEnvelope_DiscoveryReportResult;
+  };
+  'GET /api/v1/drift': {
+    method: 'GET';
+    path: '/api/v1/drift';
+    response: ListEnvelope_ResourceDriftItem;
+  };
   'GET /api/v1/dynamic-models': {
     method: 'GET';
     path: '/api/v1/dynamic-models';
@@ -2554,6 +2708,17 @@ export interface ApiEndpoints {
     path: '/api/v1/dynamic-models/{uid}/instances/{id}/history';
     response: ListEnvelope_ResourceHistoryView;
   };
+  'GET /api/v1/dynamic-models/{uid}/instances/{id}/impact': {
+    method: 'GET';
+    path: '/api/v1/dynamic-models/{uid}/instances/{id}/impact';
+    response: CodeEnvelope_ImpactAnalysisResult;
+  };
+  'POST /api/v1/dynamic-models/{uid}/instances/{id}/observed-state': {
+    method: 'POST';
+    path: '/api/v1/dynamic-models/{uid}/instances/{id}/observed-state';
+    request: ReportObservedStateRequest;
+    response: CodeEnvelope_DiscoveryReportResult;
+  };
   'GET /api/v1/dynamic-models/{uid}/instances/{id}/relation-capabilities': {
     method: 'GET';
     path: '/api/v1/dynamic-models/{uid}/instances/{id}/relation-capabilities';
@@ -2620,6 +2785,11 @@ export interface ApiEndpoints {
     path: '/api/v1/dynamic-models/{uid}/validate-unique';
     request: ValidateUniqueRequest;
     response: CodeEnvelope_MapObject;
+  };
+  'GET /api/v1/events': {
+    method: 'GET';
+    path: '/api/v1/events';
+    response: CodeEnvelope_EventStreamResponse;
   };
   'GET /api/v1/hosts': {
     method: 'GET';

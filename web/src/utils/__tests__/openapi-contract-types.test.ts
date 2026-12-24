@@ -65,6 +65,11 @@ describe('OpenAPI generated TypeScript contract', () => {
       'GET /api/v1/model-groups',
       'GET /api/v1/dynamic-models',
       'POST /api/v1/dynamic-models/{uid}/instances',
+      'GET /api/v1/dynamic-models/{uid}/instances/{id}/impact',
+      'POST /api/v1/dynamic-models/{uid}/instances/{id}/observed-state',
+      'POST /api/v1/discovery/report',
+      'GET /api/v1/drift',
+      'GET /api/v1/events',
       'GET /api/v1/audit',
     ];
     expect(canonicalEndpoints.length).toBeGreaterThan(0);

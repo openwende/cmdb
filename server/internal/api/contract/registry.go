@@ -190,7 +190,14 @@ func EndpointSpecs() []EndpointSpec {
 		{Method: http.MethodGet, Path: "/api/v1/dynamic-models/:uid/instances/:id/relation-capabilities", Tag: "Instance", Summary: "Get instance relation capabilities", Response: typ[CodeEnvelope[types.AggregateRelationCapabilities]]()},
 		{Method: http.MethodGet, Path: "/api/v1/dynamic-models/:uid/instances/:id/relations", Tag: "Instance", Summary: "List instance relations", Response: typ[CodeEnvelope[map[string]any]]()},
 		{Method: http.MethodGet, Path: "/api/v1/dynamic-models/:uid/instances/:id/topology", Tag: "Instance", Summary: "Get instance relation topology graph", Response: typ[CodeEnvelope[types.InstanceTopologyGraph]]()},
+		{Method: http.MethodGet, Path: "/api/v1/dynamic-models/:uid/instances/:id/impact", Tag: "GraphImpact", Summary: "Cycle-safe business-scoped Layer-1 impact analysis", Response: typ[CodeEnvelope[types.ImpactAnalysisResult]]()},
+		{Method: http.MethodPost, Path: "/api/v1/dynamic-models/:uid/instances/:id/observed-state", Tag: "Drift", Summary: "Report collector-observed actual state and reconcile against desired configs", RequestBody: typ[types.ReportObservedStateRequest](), Response: typ[CodeEnvelope[types.DiscoveryReportResult]]()},
 		{Method: http.MethodGet, Path: "/api/v1/dynamic-models/:uid/instances/:id/history", Tag: "Instance", Summary: "Get instance change history", Response: typ[ListEnvelope[types.ResourceHistoryView]]()},
+
+		// P3 Discovery, Drift Reconciliation & Event Stream
+		{Method: http.MethodPost, Path: "/api/v1/discovery/report", Tag: "Drift", Summary: "Idempotent discovery report keyed by (model_uid, external_key)", RequestBody: typ[types.DiscoveryReportRequest](), Response: typ[CodeEnvelope[types.DiscoveryReportResult]]()},
+		{Method: http.MethodGet, Path: "/api/v1/drift", Tag: "Drift", Summary: "List desired-vs-actual resource configuration drift within authorized scope", Response: typ[ListEnvelope[types.ResourceDriftItem]]()},
+		{Method: http.MethodGet, Path: "/api/v1/events", Tag: "EventStream", Summary: "Query append-only CMDB domain event stream with cursor pagination", Response: typ[CodeEnvelope[types.EventStreamResponse]]()},
 
 		{Method: http.MethodGet, Path: "/api/v1/dynamic-models/:uid/template", Tag: "ImportExport", Summary: "Download Excel import template", ContentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
 		{Method: http.MethodGet, Path: "/api/v1/dynamic-models/:uid/template-info", Tag: "ImportExport", Summary: "Get template metadata", Response: typ[CodeEnvelope[map[string]any]]()},
